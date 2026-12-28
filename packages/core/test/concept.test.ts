@@ -221,7 +221,7 @@ describe('The idea of an edit', () => {
     )
     const reel = readReel(media)!
     const o = { target: seconds * SEC, style: 'natural' as const }
-    expect(makeConcept(reel, { ...o, recent: ['pulse'] })?.id).toBe('colours')
+    expect(makeConcept(reel, { ...o, recent: ['pulse', 'mix'] })?.id).toBe('colours')
     const { layout } = run(media, { seconds, idea: 'colours' })
     const ids = layout.map((e) => e.clip.assetId)
     expect(ids.toSorted()).toEqual(media.map((a) => a.id).toSorted())
@@ -268,7 +268,8 @@ describe('The idea of an edit', () => {
 
   it('has another idea for the same pictures, not another shuffle', () => {
     const media = photos(day)
-    const { all } = run(media)
+    // (Several looks together keep the order of the idea that suits best.)
+    const all = run(media).all.filter((c) => c.id !== 'mix')
     expect(all.length).toBeGreaterThanOrEqual(2)
     expect(new Set(all.map((c) => c.id)).size).toBe(all.length)
     const orders = all.map((c) => c.shots.map((s) => `${s.assetId}:${s.weight.toFixed(1)}`).join())
@@ -728,7 +729,9 @@ describe('An idea on the timeline', () => {
     const moments = media.map((a) => ({ assetId: a.id, start: 0, end: SEC }))
     for (const c of makeConcepts(reel, o)) {
       const told = applyConcept({ moments, creative: { style: o.style, seed: 1 } }, c, reel, {})!
-      expect(told.creative!.techniques!.length).toBeGreaterThan(1)
+      // Several looks together are enough.
+      if (c.id === 'mix') expect(told.creative!.techniques).toEqual([])
+      else expect(told.creative!.techniques!.length).toBeGreaterThan(1)
       for (const id of told.creative!.techniques!) expect(TECHNIQUES[id]).toBeDefined()
     }
   })

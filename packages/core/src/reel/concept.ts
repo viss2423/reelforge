@@ -651,18 +651,24 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const lead = leadOf(reel, o)
       const shots = IDEAS[lead].shots(reel, 0, 0)
       const [plan] = mixesFor(shots, reel, o.target, 0, () => 0)
-      return plan ? clamp(0.12 + plan.fit, 0, 0.8) : 0
+      return plan ? clamp(0.04 + plan.fit, 0, 0.72) : 0
     },
     shots: (reel, tempo, turn) =>
       IDEAS[leadOf(reel, { target: 0, style: 'natural' })].shots(reel, tempo, turn),
   },
 }
 
-/** The idea whose order a mix has: the one that suits best, whatever the looks are. */
-const leadOf = (reel: ReelRead, o: ConceptRequest): ConceptId =>
-  CONCEPT_IDS.filter((id) => id !== 'mix' && id !== 'collage')
-    .map((id) => ({ id, fit: IDEAS[id].fit(reel, o) - USUAL[id] }))
-    .toSorted((a, b) => b.fit - a.fit)[0]!.id
+/**
+ * The idea whose order a mix has. What the cameras know is kept; else it is that of the second best
+ * one, so that another look at the same pictures is not the same row once more.
+ */
+const leadOf = (reel: ReelRead, o: ConceptRequest): ConceptId => {
+  const all = CONCEPT_IDS.filter((id) => id !== 'mix' && id !== 'collage')
+    .map((id) => ({ id, own: IDEAS[id].fit(reel, o), fit: IDEAS[id].fit(reel, o) - USUAL[id] }))
+    .toSorted((x, y) => y.fit - x.fit)
+  const second = all[1]!.own >= FIT_MIN ? all[1]! : all[0]!
+  return timesOf(reel) ? 'chapters' : second.id
+}
 
 /** How far apart the beats of the song are. */
 const beatOf = (plan: AutoEditPlan): Us | undefined => {

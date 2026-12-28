@@ -510,7 +510,8 @@ const suits = (r: MixRecipe, a: MixAsk): number => {
 
 /** The mixes that can be made of these pictures in this time, the one to take first. */
 export function planMixes(a: MixAsk): MixPlan[] {
-  const n = a.shots.length
+  const { shots } = a
+  const n = shots.length
   const secs = a.target / 1_000_000
   // Too few pictures for sections, or so few that each is up for a long time.
   if (n < 6 || secs < 8 || secs / n > 2.6) return []
@@ -524,7 +525,11 @@ export function planMixes(a: MixAsk): MixPlan[] {
     // Three steps from picture to picture, or the bands of a day, take their time.
     if (secs < 14 && (r.open === 'same' || r.open === 'sky')) return []
     const plan = layOut(r, a)
-    return plan ? [{ ...plan, fit: suits(r, a) }] : []
+    if (!plan) return []
+    // Strict rows and loose prints go together where some lie down and others stand.
+    const both = [1, -1].every((x) => shots.filter((s) => s.lies === x).length >= 0.25 * n)
+    const odd = r.runs.includes('bands') && r.runs.includes('pile') && !both
+    return [{ ...plan, fit: suits(r, a) - (odd ? 0.2 : 0) }]
   }).toSorted((x, y) => y.fit - x.fit)
   // Those that suit as good as the best take turns.
   const near = all.filter((x) => x.fit > all[0]!.fit - 0.16)
