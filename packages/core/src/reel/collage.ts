@@ -231,6 +231,8 @@ export const oneThing = (of: Asset | undefined, cut: Asset): boolean => {
 
 /** A group is at least these, and the one of the shot. */
 const GROUP = 3
+/** Behind the last one on a wall: two columns of three. */
+const WALLED = 6
 /** How a photo is laid down. */
 const PAGES = ['spill', 'stand', 'bands', 'guests', 'pair', 'full', 'travel', 'back'] as const
 type Page = (typeof PAGES)[number]
@@ -377,7 +379,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   /** Pages with two prints: how many, and how many running. */
   const pairs = { all: 0, running: 0 }
   let passed: boolean = false
-  let brief = 0
+  /** The last wide one that was there for a moment only, and whether it lies in the upper half. */
+  let quick: Shot | undefined
+  let high = true
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
   for (const s of shots) {
@@ -420,11 +424,26 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         st.touched.add(s.clip.id)
         continue
       }
-      const flat = s.w > s.h
-      const w = flat ? (1080 * mine.torn.width!) / mine.torn.height! : within(mine.torn, 1060, 1500)
-      const y = flat ? (brief++ % 2 ? 1170 : 750) : 960
-      layers.push(ground(s, sheet), lay(s, mine.torn, s, { x: W / 2, y, w, turn: 0 }, 'there'))
-    } else if (s === last && held !== undefined && photos.length >= WALL && mine?.torn) {
+      if (s.w > s.h) {
+        // The one before it stays where it is, so that each is up for twice as long.
+        const was = quick?.e.index === s.e.index - 1 ? quick : undefined
+        const up: boolean = was ? !high : true
+        for (const [x, top] of [...(was ? ([[was, high]] as const) : []), [s, up] as const]) {
+          const a = own(x)!.torn!
+          const c = lay(x, a, s, { x: W / 2, y: top ? 500 : 1420, w: 1130, turn: 0 }, 'there')
+          for (const v of [c.transform.x, c.transform.y]) v.keyframes = []
+          layers.push(c)
+        }
+        layers[0]!.backdrop = PAPER_COLOURS[sheet]
+        ;[quick, high] = [s, up]
+      } else {
+        const w = within(mine.torn, 1060, 1500)
+        layers.push(
+          ground(s, sheet),
+          lay(s, mine.torn, s, { x: W / 2, y: 960, w, turn: 0 }, 'there'),
+        )
+      }
+    } else if (s === last && held !== undefined && photos.length > WALLED && mine?.torn) {
       // All of them at once for a beat, and on the next one it has the canvas.
       const go = st.frame(
         Math.min(
@@ -473,7 +492,8 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           const a = i % 3 === 2 ? own(x)!.torn! : piece(x)
           const spot = spots[i]!
           const w = within(a, spot.w, 580)
-          const at = st.frame(start + every * (i + 1))
+          // The first three are there at once: it begins with a page and not with one print.
+          const at = i < 3 ? start : st.frame(start + every * (i - 1))
           layers.push(lay(x, a, s, { ...spot, w }, every ? 'above' : 'there', at, go))
         })
         if (mine?.torn) {
@@ -548,7 +568,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         (passed && (k === 'pair' || k === 'bands') ? 99 : 0)
       const kind =
         can.toSorted((x, y) => unused(y) - unused(x))[0] ??
-        (alone.has(s.moment) ? 'guests' : 'stand')
+        (alone.has(s.moment) || (flat && old.length) ? 'guests' : 'stand')
       passed = kind === 'travel'
       used.set(kind, pages)
       pairs.running = kind === 'pair' ? pairs.running + 1 : 0
@@ -572,9 +592,12 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         if (corner)
           layers.push(
             lay(s, mine.torn, s, on, 'there'),
-            lay(x, own(x)!.torn!, s, at, from, landings(start, start + long * 0.45, 1)[0]!),
+            // Under a wide one the page would be empty until it comes.
+            flat
+              ? lay(x, own(x)!.torn!, s, at, 'above')
+              : lay(x, own(x)!.torn!, s, at, from, landings(start, start + long * 0.45, 1)[0]!),
           )
-        else layers.push(lay(x, own(x)!.torn!, s, at, 'there'), lay(s, mine.torn, s, on, from))
+        else layers.push(lay(x, own(x)!.torn!, s, at, 'there'), lay(s, mine.torn, s, on, 'above'))
       } else if (kind === 'bands') {
         // Three wide ones one under the other: no paper at all.
         const { over, under, on } = three!
@@ -852,13 +875,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const flat = (x: Shot): boolean => x.w > 1.15 * x.h
     // Two columns, and as many rows as prints of the shape most of them have fill.
     const wides = all.filter(flat).length > all.length / 2
-    const rows = 3
+    const rows = WALLED / 2
     const on = all.toSorted((x, y) => Number(flat(y) === wides) - Number(flat(x) === wides))
     const { cut, torn } = own(s)!
     // A wide one is seen as a whole here, before the canvas takes the middle of it.
     const front = cut && known(s) && upright(s) ? cut : torn!
     const layers = [
-      ...on.slice(0, 2 * rows).map((x, i) => {
+      ...on.slice(0, WALLED).map((x, i) => {
         const a = own(x)!.torn!
         const spot = {
           x: W * (i % 2 ? 0.75 : 0.25) + (rng.next() - 0.5) * 50,
@@ -899,8 +922,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     const most = Math.max(...ways.map((x) => x.pieces.length))
     const { mine, pieces } = ways.find((x) => x.pieces.length >= Math.min(4, most))!
     const { start } = s.e
-    // The one of this shot is there from the cut on, the others come round it.
+    // The one of this shot and two more are there from the cut on, the others come round them.
     const at = landings(start, start + 0.7 * (end - start), pieces.length)
+    at.fill(start, 0, 2)
     return [
       ground(s, sheetsOf(assets).includes(card) ? card : sheets[0]!, start, end),
       ...pieces.map((p, i) =>

@@ -393,6 +393,58 @@ const whole = (
 const print = (i: number): string =>
   btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === i ? 100 : 3))))
 
+/** For how much of the reel (0..1) more than 55 % of the canvas is bare paper. */
+const bareTime = (p: Project, assets: Record<string, Asset>): number => {
+  const shots = mainTrackLayout(p)
+  const end = shots.at(-1)!.end
+  let bare = 0
+  const step = 50_000
+  for (let t = step / 2; t < end; t += step) {
+    const on = layers(p).filter((c) => c.start <= t && c.start + c.duration > t)
+    // Without paper the photo of the shot has the canvas, or is shown whole on its own ground.
+    if (!on.length) continue
+    const boxes = on
+      .filter((c) => !assets[c.assetId]!.paper || assets[c.assetId]!.paper!.of)
+      .map((c) => {
+        const a = assets[c.assetId]!
+        const s =
+          Math.min(1080 / a.width!, 1920 / a.height!) * evaluate(c.transform.scale, t - c.start)
+        const [x, y] = [evaluate(c.transform.x, t - c.start), evaluate(c.transform.y, t - c.start)]
+        const [w, h] = [(a.width! * s) / 2, (a.height! * s) / 2]
+        return { x0: x - w, x1: x + w, y0: y - h, y1: y + h }
+      })
+    let n = 0
+    for (let x = 30; x < 1080; x += 60)
+      for (let y = 30; y < 1920; y += 60)
+        if (!boxes.some((b) => x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1)) n++
+    if (n / (18 * 32) > 0.55) bare += step / end
+  }
+  return bare
+}
+
+it.each([
+  [5, 10],
+  [8, 10],
+  [14, 10],
+  [14, 15],
+  [40, 10],
+  [40, 20],
+])('no page of wide photos is half empty: %i photos in %i s', (n, seconds) => {
+  for (const cut of [() => true, () => false])
+    for (const take of [0, 1, 2]) {
+      const { p, assets } = whole(
+        (i) => (i ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 }),
+        {
+          n,
+          seconds,
+          take,
+          cut,
+        },
+      )
+      expect(bareTime(p, assets)).toBeLessThan(0.03)
+    }
+})
+
 describe('A longer one builds up to something', () => {
   const { p, assets, concept, shots } = whole()
   const held = concept.shots.findIndex((s) => s.part === 'peak')
