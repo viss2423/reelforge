@@ -45,7 +45,9 @@ scrubbing never thrashes the decoder.
 process); the JS on the main thread only slices bytes and enqueues chunks (~20 µs per frame).
 A worker would add a `VideoFrame` transfer per frame plus a second copy of the sample tables
 for no measured gain. Audio is decoded by `decodeAudioData` (off-thread), LUTs are parsed
-once per ref, text renders in JASSUB's worker.
+once per ref, text renders in JASSUB's worker. Stills are the exception: they are fetched and
+decoded in a worker of their own (`media/pictures.ts`), because the browser finishes a bitmap on
+the thread that asked for it, just when a cut needs the time.
 
 The `<video>` fallback (`media/element.ts`) is used when WebCodecs is missing or rejects the
 codec. It tracks the frame actually presented via `requestVideoFrameCallback`, so "exact"
