@@ -7,7 +7,7 @@ concurrency:
   group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
 env:
-  ROUND: full
+  ROUND: longfew
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:

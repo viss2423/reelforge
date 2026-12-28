@@ -231,7 +231,23 @@ full.push(
 /** Those that take longest first, so that no machine waits for another. */
 const heavy = (x) => (x.target + x.n / 2 + 8) * (x.times ?? 1)
 full.sort((a, b) => heavy(b) - heavy(a))
+const longFew = [
+  c('l3-land-60', 3, 60, [], { ids: LAND }),
+  c('l3-all-60', 3, 60, [], { ids: [DOG[0], MAN[1], LAND[0]] }),
+  c('l3-dog-30', 3, 30, [], { ids: DOG }),
+  c('l2-both-60', 2, 60, [], { ids: [MAN[2], LAND[2]] }),
+  c('l1-land-60', 1, 60, [], { ids: [LAND[1]] }),
+  c('l1-dog-30', 1, 30, [], { ids: [DOG[1]] }),
+  full.find((x) => x.name === 'n3-60s'),
+  full.find((x) => x.name === 'n1-60s'),
+  full.find((x) => x.name === 'pano-3-5'),
+  full.find((x) => x.name === 'pano-1-10'),
+  full.find((x) => x.name === 'pano-8-15'),
+  c('colours-15-5a', 15, 5, ['beach', 'food', 'night'], { words: 'colours' }),
+  c('colours-15-5b', 15, 5, ['hike', 'pets', 'wedding'], { words: 'colours', people: true }),
+]
 const ROUNDS = {
+  longfew: [{ id: 'full', ref: process.env.APP_REF ?? 'e145261980ef074af4f8c2b46a4be070a1ce8539', shards: 4, cases: longFew }],
   full: [{ id: 'full', ref: process.env.APP_REF ?? 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 5, cases: full }],
   try: [
     { id: 'after', ref: '7f8f873994d46f068788029ecc418fe726b46cad', shards: 4, cases: half },
