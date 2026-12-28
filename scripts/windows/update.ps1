@@ -13,7 +13,9 @@
       HTTPS port is killed (the launcher restarts it) or the "ReelForge" task is started.
    1. Poll: latest commit of <Branch> through the public GitHub API (no token needed).
       Stops when it is the deployed commit or listed in releases\bad.txt.
-   2. CI gate: every check run of that commit completed with success/skipped/neutral.
+   2. CI gate: every check run of that commit completed with success/skipped/neutral. If they
+      still run or one failed, the newest commit of <Branch> that did pass is taken, when it is
+      newer than the deployed one: merges in quick succession must not hold each other up.
    3. Build out of place: releases\repo.git (bare cache) -> worktree releases\<sha>,
       pnpm install --frozen-lockfile, web build; the previous release's hashed assets are
       copied in so open tabs can still lazy-load their chunks.
@@ -51,6 +53,8 @@
 param(
   [string]$DataDir = $(if ($env:REELFORGE_DATA) { $env:REELFORGE_DATA } else { Join-Path $env:USERPROFILE '.reelforge' }),
   [string]$Repo = 'viss2423/reelforge',
+  # (Another address only in tests.)
+  [string]$GitHubApi = 'https://api.github.com',
   [string]$Branch = 'main',
   [ValidateRange(1, 65535)][int]$HttpsPort = 8443,
   [ValidateRange(1, 65535)][int]$SmokeHttpsPort = 38443,
@@ -83,44 +87,50 @@ $KeepReleases = 3
 $KeepBackups = 14
 New-Item -ItemType Directory -Force -Path $Releases, $Backups, $Logs | Out-Null
 
-# Loopback HTTPS with the server's own CA: accept its certificate for 127.0.0.1 only.
+# A look takes seconds of the processor. Below normal, as the task scheduler starts this, it once
+# took minutes beside other work. The long steps choose for themselves (Set-Priority).
+try { [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Normal' } catch { }
+
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-if (-not ([System.Management.Automation.PSTypeName]'RfTrustLoopback').Type) {
-  Add-Type @'
+$Helpers = @'
+using System;
 using System.Net;
 using System.Net.Security;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography.X509Certificates;
-public static class RfTrustLoopback {
-  public static void Enable() {
+public static class RfUpdater {
+  // Loopback HTTPS with the server's own CA: accept its certificate for 127.0.0.1 only.
+  public static void TrustLoopback() {
     ServicePointManager.ServerCertificateValidationCallback = delegate (object s, X509Certificate c, X509Chain ch, SslPolicyErrors e) {
       var r = s as HttpWebRequest;
       return e == SslPolicyErrors.None || (r != null && r.RequestUri.IsLoopback);
     };
   }
-}
-'@
-}
-[RfTrustLoopback]::Enable()
-
-# The task scheduler starts this with low disk priority, and git, pnpm and Node inherit it: next to
-# other work, taking away an old release then went at 110 file operations a second instead of 1700.
-# The processor's priority stays below normal. While somebody uses the app the disk is theirs.
-if (-not ([System.Management.Automation.PSTypeName]'RfDisk').Type) {
-  Add-Type @'
-using System;
-using System.Runtime.InteropServices;
-public static class RfDisk {
   [DllImport("ntdll.dll")] static extern int NtSetInformationProcess(IntPtr h, int what, ref int value, int size);
   [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
   // 33: disk (1 low, 2 normal), 39: memory (2 low, 5 normal)
-  public static void Set(bool low) {
+  public static void Disk(bool low) {
     int disk = low ? 1 : 2, memory = low ? 2 : 5;
     NtSetInformationProcess(GetCurrentProcess(), 33, ref disk, 4);
     NtSetInformationProcess(GetCurrentProcess(), 39, ref memory, 4);
   }
 }
 '@
+# Compiled once and kept: the compiler would be most of what a look costs. (The name says of what
+# it is made; a file that cannot be written or read only means compiling again.)
+if (-not ([System.Management.Automation.PSTypeName]'RfUpdater').Type) {
+  $sum = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($Helpers))
+  $dll = Join-Path $Releases ('updater-' + [BitConverter]::ToString($sum, 0, 6).Replace('-', '').ToLower() + '.dll')
+  try {
+    if (-not (Test-Path $dll)) {
+      $new = "$dll.$PID"
+      Add-Type $Helpers -OutputAssembly $new -OutputType Library
+      Move-Item $new $dll
+    }
+    Add-Type -Path $dll
+  } catch { Add-Type $Helpers }
 }
+[RfUpdater]::TrustLoopback()
 
 # True while the app works, or was used in the last minutes. (Versions before `seen` only say the first.)
 function Test-InUse($Status) {
@@ -130,10 +140,16 @@ function Test-InUse($Status) {
   return $null -ne $seen -and [double]$seen -lt 600
 }
 
-# Before each long step: programs started from here on have this priority.
-function Set-DiskPriority {
+# Before each long step, for this and the programs it starts from here on. The task scheduler gives
+# them a low disk priority: next to other work, taking away an old release then went at 110 file
+# operations a second instead of 1700. While somebody uses the app, disk and processor are theirs.
+function Set-Priority {
   $status = try { Invoke-Local GET '/api/admin/status' } catch { $null }
-  try { [RfDisk]::Set((Test-InUse $status)) } catch { }
+  $low = Test-InUse $status
+  try {
+    [RfUpdater]::Disk($low)
+    [Diagnostics.Process]::GetCurrentProcess().PriorityClass = $(if ($low) { 'BelowNormal' } else { 'Normal' })
+  } catch { }
 }
 
 function Write-Log([string]$Step, [hashtable]$Data = @{}) {
@@ -286,11 +302,11 @@ function Test-Bad([string]$Commit) {
   return (Test-Path $BadFile) -and ((Get-Content $BadFile) -contains $Commit)
 }
 
-# --- GitHub (public API, unauthenticated: 60 requests/hour, a 5-minute poll uses <= 24) ----
+# --- GitHub (public API, unauthenticated: 60 requests/hour, a 5-minute poll uses <= 36) ----
 function Invoke-GitHub([string]$Path) {
   $headers = @{ 'User-Agent' = 'reelforge-updater'; Accept = 'application/vnd.github+json' }
   if ($env:GITHUB_TOKEN) { $headers.Authorization = "Bearer $env:GITHUB_TOKEN" }
-  return Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo$Path" -Headers $headers -TimeoutSec 20
+  return Invoke-RestMethod -Uri "$GitHubApi/repos/$Repo$Path" -Headers $headers -TimeoutSec 20
 }
 
 function Get-CiStatus([string]$Commit) {
@@ -300,6 +316,25 @@ function Get-CiStatus([string]$Commit) {
   $bad = @($runs | Where-Object { @('success', 'skipped', 'neutral') -notcontains $_.conclusion })
   if ($bad.Count -gt 0) { return 'failed' }
   return 'success'
+}
+
+# The newest commit of the branch that passed, or '' when it is the deployed one, was rolled back,
+# or does not lie between the deployed one and the head: this must never go back.
+function Get-LastGreen([string]$Head, [string]$Current) {
+  if ($Current -notmatch '^[0-9a-f]{12}$') { return '' }
+  # (`push` only: a pull request from a branch of the same name in a fork is none of ours.)
+  $runs = @((Invoke-GitHub "/actions/workflows/ci.yml/runs?branch=$Branch&event=push&status=success&per_page=1").workflow_runs)
+  if ($runs.Count -eq 0) { return '' }
+  $green = ([string]$runs[0].head_sha).ToLower()
+  if ($green -notmatch '^[0-9a-f]{40}$' -or $green -eq $Head) { return '' }
+  $name = $green.Substring(0, 12)
+  if ($name -eq $Current -or (Test-Bad $name)) { return '' }
+  $bare = Get-Repository
+  foreach ($pair in @(@($Current, $green), @($green, $Head))) {
+    & { $ErrorActionPreference = 'Continue'; & git -C $bare merge-base --is-ancestor $pair[0] $pair[1] 2>&1 | Out-Null }
+    if ($LASTEXITCODE -ne 0) { return '' }
+  }
+  return $green
 }
 
 # --- Watchdog -------------------------------------------------------------------------------
@@ -339,15 +374,21 @@ $StartSeconds = 300
 $PrepareSeconds = 1800
 
 # --- Build + smoke test ---------------------------------------------------------------------
-function Get-Release([string]$Commit) {
-  $short = $Commit.Substring(0, 12)
-  $dir = Join-Path $Releases $short
+# The bare copy of the repository, with the newest commits of the branch.
+function Get-Repository {
   $bare = Join-Path $Releases 'repo.git'
-  Set-DiskPriority
   if (-not (Test-Path $bare)) {
     Invoke-Checked git @('clone', '--bare', '--filter=blob:none', "https://github.com/$Repo.git", $bare) $Releases
   }
   Invoke-Checked git @('fetch', '--force', 'origin', "+refs/heads/${Branch}:refs/heads/$Branch") $bare
+  return $bare
+}
+
+function Get-Release([string]$Commit) {
+  $short = $Commit.Substring(0, 12)
+  $dir = Join-Path $Releases $short
+  Set-Priority
+  $bare = Get-Repository
   if (-not (Test-Path (Join-Path $dir 'package.json'))) {
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
     Invoke-Checked git @('worktree', 'prune') $bare
@@ -357,10 +398,10 @@ function Get-Release([string]$Commit) {
   (@{ sha = $short; date = $date } | ConvertTo-Json -Compress) | Set-Content (Join-Path $dir 'build.json') -Encoding ASCII
   $env:REELFORGE_BUILD_SHA = $short
   $env:REELFORGE_BUILD_DATE = $date
-  Set-DiskPriority
+  Set-Priority
   Write-Log 'install' @{ sha = $short }
   Invoke-Checked pnpm.cmd @('install', '--frozen-lockfile', '--prefer-offline') $dir
-  Set-DiskPriority
+  Set-Priority
   Write-Log 'build' @{ sha = $short }
   Invoke-Checked pnpm.cmd @('--filter', '@reelforge/web', 'build') $dir
   # keep the previous release's hashed chunks: tabs that have not reloaded still need them
@@ -376,7 +417,7 @@ function Get-Release([string]$Commit) {
 }
 
 function Test-Release([string]$Dir, [string]$Short) {
-  Set-DiskPriority
+  Set-Priority
   $smokeData = Join-Path $Releases "smoke-$Short"
   if (Test-Path $smokeData) { Remove-Item -Recurse -Force $smokeData }
   New-Item -ItemType Directory -Force -Path $smokeData | Out-Null
@@ -422,9 +463,13 @@ function Test-Release([string]$Dir, [string]$Short) {
 # is waiting never waits for this. (Once it took 40 minutes, and no update could begin.)
 $TidySeconds = 60
 function Remove-OldReleases {
+  # Most looks find nothing to do, and need no other program to know it.
+  $folders = @(Get-ChildItem $Releases -Directory | ForEach-Object { $_.Name })
+  $old = @($folders | Where-Object { $_ -like 'old-*' })
+  if ($old.Count -eq 0 -and @($folders -match '^[0-9a-f]{12}$').Count -le $KeepReleases) { return }
   $status = try { Invoke-Local GET '/api/admin/status' } catch { $null }
   if (Test-InUse $status) { return }
-  try { [RfDisk]::Set($false) } catch { }
+  Set-Priority
   $tidy = Join-Path $PSScriptRoot 'tidy.mjs'
   # (Windows PowerShell leaves out an empty argument.)
   $current = Get-JunctionTarget
@@ -469,7 +514,16 @@ try {
   }
   if (-not $SkipCi) {
     $ci = Get-CiStatus $Sha
+    # Merges in quick succession: what passed before this one does not wait for it.
+    $green = ''
     if ($ci -ne 'success') {
+      try { $green = Get-LastGreen $Sha $current } catch { Write-Log 'last-green-unknown' @{ error = "$_" } }
+    }
+    if ($green) {
+      Write-Log 'last-green' @{ head = $short; ci = $ci; sha = $green.Substring(0, 12) }
+      $Sha = $green
+      $short = $Sha.Substring(0, 12)
+    } elseif ($ci -ne 'success') {
       Save-State @{ result = $(if ($ci -eq 'failed') { 'failed' } else { 'waiting-ci' }); availableSha = $short; currentSha = $current
         message = $(if ($ci -eq 'failed') { "CI failed for $short; waiting for a fixed commit" } else { "CI is still running for $short" }) }
       exit 0
