@@ -2,7 +2,7 @@
  * What the app is doing to the open reel. While it is at it the picture says so and Play is
  * off: a half-made reel would play without its song or change under the viewer.
  */
-import type { Project } from '@reelforge/core'
+import { isUntouched, type Project } from '@reelforge/core'
 import { useEffect } from 'react'
 import { api } from '@/api/index.ts'
 import { onConnection, outOfReach } from '@/state/connection.ts'
@@ -82,9 +82,37 @@ const sending = (projectId: string): Working | null => {
   }
 }
 
+/** The making whose finished reel is being played while a clip that came late is added to it. */
+let goesOn: string | undefined
+/**
+ * Nobody asked for that work, so it does not stop what is played: the reel with the late photo is
+ * shown when this one stands (bindEngine.ts), and until then nothing is said over the picture.
+ */
+const addedAside = (projectId: string): boolean => {
+  const { project, playing } = editorStore.getState()
+  const reel = reelOf(projectId)
+  if (!playing || !reel || project?.id !== projectId || isUntouched(project)) goesOn = undefined
+  else if (reel.state === 'working') goesOn = reel.adding ? reel.run : undefined
+  else if (
+    reel.state !== 'ready' ||
+    goesOn !== reel.run ||
+    // Over: what is asked for from now on stops it again.
+    (aiTasks.store.getState().tasks.autoedit?.status !== 'running' && !isBehind(project))
+  )
+    goesOn = undefined
+  return goesOn !== undefined
+}
+
 export const workingOn = (projectId: string): Working | null => {
+  const aside = addedAside(projectId)
   for (const t of Object.values(aiTasks.store.getState().tasks))
-    if (t?.status === 'running' && t.projectId === projectId && !ASIDE.has(t.id))
+    if (
+      t?.status === 'running' &&
+      t.projectId === projectId &&
+      !ASIDE.has(t.id) &&
+      // (The host's work is followed as an Auto edit, host.ts.)
+      !(aside && t.id === 'autoedit')
+    )
       return {
         message: t.message.replace(/…$/, ''),
         progress: whole(t.progress),
@@ -94,6 +122,7 @@ export const workingOn = (projectId: string): Working | null => {
   const chat = chatStore.getState()
   if (chat.projectId === projectId && chat.busy && !chat.busy.saving)
     return { message: chat.busy.message, progress: whole(chat.busy.progress), cancel: cancelChat }
+  if (aside) return null
   const host = sending(projectId)
   if (host) return host
   // Clips still arriving for a reel that is edited as soon as they are in. (Clips that got
@@ -144,7 +173,7 @@ export const watchWorking = (projectId: string): (() => void) => {
     reelsStore.subscribe(check),
     onConnection(check),
     editorStore.subscribe((s, prev) => {
-      if (s.project !== prev.project) check()
+      if (s.project !== prev.project || (prev.playing && !s.playing)) check()
     }),
   ]
   return () => {

@@ -872,6 +872,8 @@ export const ReelStatus = z.object({
   eta: z.number().nonnegative().optional(),
   /** It takes longer than such a reel normally does. */
   late: z.boolean().optional(),
+  /** The finished reel is there meanwhile; it only gets clips that came late. */
+  adding: z.boolean().optional(),
   /** Clips that are here, of how many, and the places of the others (also of a finished reel). */
   clips: z
     .object({

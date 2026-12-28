@@ -829,10 +829,12 @@ it('one clip never came: made without it, and once more when it comes by itself'
   const first = h.store.getProject(p.id)!
   const seen: string[] = []
   const there: (Project | undefined)[] = []
+  const adding: unknown[] = []
   h.bus.subscribe((e) => {
     if (e.type === 'project') seen.push(`revision ${e.revision - first.revision}`)
     if (e.type === 'reel' && e.reel.state === 'working' && !seen.includes(e.reel.message)) {
       seen.push(e.reel.message)
+      adding.push(e.reel.adding)
       there.push(h.store.getProject(p.id))
     }
   })
@@ -840,6 +842,7 @@ it('one clip never came: made without it, and once more when it comes by itself'
   await complete(p.id)
   expect(seen).toEqual(['Adding the photo that arrived late', 'revision 1'])
   // Until then the finished reel is there to look at, and to save.
+  expect(adding).toEqual([true])
   expect(there).toEqual([first])
   const made = h.store.getProject(p.id)!
   expect([new Set(names(p.id)).size, reelLength(made)]).toEqual([8, 5_000_000])

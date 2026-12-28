@@ -97,6 +97,32 @@ it('keeps a brief pause or seek warm and parks a longer pause', async () => {
   expect(audio.anchor?.t).toBe(400000)
   audio.destroy()
 })
+it('a photo that comes in does not interrupt the song, a lighter version or another song does', async () => {
+  let url = 'song/{n}'
+  vi.stubGlobal('fetch', () => new Promise(() => undefined))
+  const { audio, ctx } = harness({ urlOf: () => url })
+  const song = {
+    clipId: 'c', assetId: 'song', trackId: 't', start: 0, end: 5_000_000, in: 0, speed: 1,
+    reverse: false, volume: 1, fadeIn: 0, fadeOut: 0, duck: false, dialogue: false,
+    preservePitch: false, music: true,
+  } // prettier-ignore
+  audio.setVoices([song])
+  audio.wake()
+  await vi.advanceTimersByTimeAsync(0)
+  audio.play(0)
+  const { anchor } = audio
+  expect(anchor).toBeDefined()
+  ctx.currentTime = 2
+  audio.setVoices([{ ...song }])
+  expect(audio.anchor).toBe(anchor)
+  url = 'song/light/{n}'
+  audio.setVoices([{ ...song }])
+  expect(audio.anchor).not.toBe(anchor)
+  const second = audio.anchor
+  audio.setVoices([{ ...song, volume: 0.5 }])
+  expect(audio.anchor).not.toBe(second)
+  audio.destroy()
+})
 it('waits for the piece of a song it needs, and says when it does not come', async () => {
   const asked = vi.fn<(url: string) => Promise<Response>>(() => new Promise(() => undefined))
   vi.stubGlobal('fetch', asked)
