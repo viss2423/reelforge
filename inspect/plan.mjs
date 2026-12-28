@@ -176,15 +176,23 @@ const last = [
   c('both-10-15', 8, 15, ['hike', 'beach'], { videos: V.slice(0, 2) }),
   c('more-14', 14, 10, ['pets', 'food'], { times: 4, more: true }),
 ]
-/** Eight photos in half a minute: does anything stand still? On the version before and after. */
-const half = [
-  c('chapters-30', 8, 30, ['beach', 'pets'], { words: 'the story of our day' }),
-  c('colours-30', 8, 30, ['hike', 'food'], { words: 'colours' }),
-  c('daylight-30', 8, 30, ['wedding', 'pets'], { words: 'sunset', people: true }),
-  c('pulse-30', 8, 30, ['wedding', 'beach'], { words: 'rhythm', people: true }),
-]
 /** People at the sides of their photos: who is cut off, before and after. */
-const SIDES = ["038f0672c942894e", "04cf81f7483d5c72", "09c4a0850381c2bc", "4ed3059b1fb35995", "0793f813de326890", "7e38a4ff5959f515", "249e598921ba7ec3", "0febb73bc4cda56e", "4f7930bdc1214e9e", "16315ea0ef47c830", "149b9d99173a9862", "02b85aaf5e24630e", "15fab63c26dd0012", "7a91971d77e05b20"]
+const SIDES = [
+  '038f0672c942894e',
+  '04cf81f7483d5c72',
+  '09c4a0850381c2bc',
+  '4ed3059b1fb35995',
+  '0793f813de326890',
+  '7e38a4ff5959f515',
+  '249e598921ba7ec3',
+  '0febb73bc4cda56e',
+  '4f7930bdc1214e9e',
+  '16315ea0ef47c830',
+  '149b9d99173a9862',
+  '02b85aaf5e24630e',
+  '15fab63c26dd0012',
+  '7a91971d77e05b20',
+]
 const sides = [
   ['pulse', 'rhythm'],
   ['daylight', 'sunset'],
@@ -212,11 +220,15 @@ const LOOKED = { auto: '', pulse: 'rhythm', zoom: 'infinite zoom' }
 const timed = [1, 2].flatMap((k) =>
   Object.entries(LOOKED).flatMap(([id, words]) => [
     c(`t14-${id}-${k}`, 14, 15, ['wedding', 'beach'], { ...HD, ...(words ? { words } : {}) }),
-    c(`t8v2-${id}-${k}`, 8, 15, ['hike', 'beach'], { ...HD, videos: V.slice(0, 2), ...(words ? { words } : {}) }),
+    c(`t8v2-${id}-${k}`, 8, 15, ['hike', 'beach'], {
+      ...HD,
+      videos: V.slice(0, 2),
+      ...(words ? { words } : {}),
+    }),
   ]),
 )
-const REF = 'bf7fc743006eb5d099ff269911b2a9de50695749'
-const BASE = '0b208f21765f96af97a8ebbca37665991ef14d38'
+const REF = '2da8e8051fa0fb41c67c56084c598b83300c8e9f'
+const BASE = 'b662ae4287ac6df6386e36447912a6a9308203be'
 const ROUNDS = {
   zoom: [
     { id: 'look', ref: REF, shards: 2, cases: zoomed },
@@ -224,13 +236,16 @@ const ROUNDS = {
     { id: 'time-before', ref: BASE, shards: 2, cases: timed.filter((x) => x.words !== ZOOM.words) },
     { id: 'time-after', ref: REF, shards: 2, cases: timed },
   ],
-  try: [
-    { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides },
+  try: [{ id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides }],
+  last: [
+    {
+      id: 'last',
+      ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b',
+      shards: 1,
+      cases: last.filter((x) => x.name === 'more-14'),
+    },
   ],
-  last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
-  few: [
-    { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
-  ],
+  few: [{ id: 'few', ref: 'work/few-views', shards: 4, cases: few }],
   repairs: [
     ...['main', 'work/titles-clear', 'work/closer-faces'].map((ref) => ({
       id: ref.replace(/.*\//, ''),

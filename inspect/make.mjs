@@ -233,7 +233,10 @@ const main = async () => {
     await pair()
     for (const c of cases) {
       const photos = pick(c)
-      const files = photos.map((p) => [path.join(photosDir, c.large ? 'large' : '.', p.id + '.jpg'), 'image/jpeg'])
+      const files = photos.map((p) => [
+        path.join(photosDir, c.large ? 'large' : '.', p.id + '.jpg'),
+        'image/jpeg',
+      ])
       for (const [i, v] of (c.videos ?? []).entries())
         files.splice(Math.min(files.length, i * 3 + 1), 0, [
           path.join(photosDir, '..', 'videos', v),
@@ -262,11 +265,7 @@ const main = async () => {
         try {
           if (c.more && id) {
             // "More creative" in the chat of the same reel.
-            await make(
-              id,
-              { ...options, words: 'more creative', had: [...had], seed: k + 1 },
-              [],
-            )
+            await make(id, { ...options, words: 'more creative', had: [...had], seed: k + 1 }, [])
           } else {
             const p = await J('POST', '/api/projects', { name })
             id = p.id ?? p.project.id
