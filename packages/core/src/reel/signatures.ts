@@ -51,7 +51,7 @@ import type {
   TextStyle,
   Us,
 } from '../schema.ts'
-import type { ConceptId } from './concept.ts'
+import { QUICK_FORM, type ConceptId } from './concept.ts'
 import {
   clamp,
   DRIFT_MOST,
@@ -1608,15 +1608,7 @@ const pile = (st: Stage): void => {
   }
 }
 
-const RUNNING: Readonly<Record<ConceptId, (st: Stage) => void>> = {
-  chapters: wall,
-  daylight: wall,
-  colours: pile,
-  closer: pile,
-  match: bands,
-  collage: pile,
-  pulse: bands,
-}
+const RUNNING = { wall, pile, bands, paper: pile } as const
 
 const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
   chapters,
@@ -1668,7 +1660,7 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   if (!st.touched.size) {
     // The title first: it must not be in the way of what it will stand over.
     st.takeTitle()
-    RUNNING[sign.id](st)
+    RUNNING[QUICK_FORM[sign.id]](st)
     typeOver(st, BIG[sign.id])
   }
   return st.touched

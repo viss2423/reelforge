@@ -341,6 +341,9 @@ const depth: Technique = {
     if (!b || (!r.thing && r.confidence < 0.5)) return 0
     // An umbrella, a sign, a boat: lines with the world between them, which then shows twice.
     if (!r.alive) return 0
+    // Somebody beside them who would be cut by the edge now is not in the picture any more.
+    const whole = boxOn(r, framed(r, 1))!
+    if (Math.max(0, -b.x0, b.x1 - W) > Math.max(0, -whole.x0, whole.x1 - W) + 20) return 0
     // The smaller one in the background has to stay behind it: both grow from the same feet.
     const { foot, begin, far } = depthPoses(r, b)
     const still = about(begin, far.s / begin.s, foot)

@@ -2,6 +2,7 @@
 import {
   createProject,
   cutId,
+  formOf,
   ideasOf,
   insertMediaClip,
   lastIdeas,
@@ -19,6 +20,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '@/api/index.ts'
 import { chatStore, resetChatForTests, sendChat } from '@/editor/chat/chat.ts'
+import { freshIdea, type CreativeChoices } from '@/editor/panels/ai/autoedit/creative.ts'
 import { autoEditSessions, startAutoEdit, tryAnother } from '@/editor/panels/ai/autoedit/session.ts'
 import type { JobApi } from '@/editor/panels/ai/jobs.ts'
 import { createAiTasks } from '@/editor/panels/ai/tasks.ts'
@@ -185,6 +187,40 @@ it('"more creative" is neither what the host made last nor what this reel is or 
   await ask(s, 'make it a more creative handmade collage')
   expect(idea(s)).toBe('collage')
 }, 60_000)
+
+it('"more creative" looks different too, not only by its name', async () => {
+  const s = reel('Quick')
+  await byHost(s, 'aesthetic')
+  const looks = [idea(s)]
+  for (let i = 0; i < 2; i++) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other, as they are asked for
+    await ask(s, 'make it more creative')
+    looks.push(idea(s))
+  }
+  expect(new Set(looks.map((x) => formOf(x, sec(1)))).size).toBe(3)
+}, 60_000)
+
+it('takes the idea that looks like none of those before, and by name where each has its form', () => {
+  const ids = ['collage', 'chapters', 'pulse', 'daylight', 'closer', 'match', 'colours']
+  const c = {
+    ideaId: 'collage',
+    preserveOrder: false,
+    ideas: ids.map((id) => ({ id })),
+    concepts: ids.map((id) => ({ id })),
+  } as unknown as CreativeChoices
+  const row = (each: number): string[] => {
+    const had: string[] = ['collage']
+    while (had.length < ids.length)
+      had.unshift(freshIdea(c, had, undefined, (id) => formOf(id, each)).ideaId)
+    return had.toReversed()
+  }
+  const quick = row(sec(0.7))
+  expect(new Set(quick)).toEqual(new Set(ids))
+  expect(quick.slice(0, 4)).toEqual(['collage', 'chapters', 'pulse', 'closer'])
+  const forms = quick.map((id) => formOf(id, sec(0.7)))
+  expect(forms.filter((x, i) => x === forms[i + 1])).toEqual([])
+  expect(row(sec(2))).toEqual(ids)
+})
 
 it('another version is another idea, and the reel keeps what it has had', async () => {
   const s = reel('Cats')
