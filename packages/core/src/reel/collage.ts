@@ -27,6 +27,7 @@ import {
   H,
   key,
   landOn,
+  type Pose,
   poseAt,
   r1,
   r4,
@@ -426,7 +427,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       }
       if (s.w > s.h) {
         // The one before it stays where it is, so that each is up for twice as long.
-        const was = quick?.e.index === s.e.index - 1 ? quick : undefined
+        // The first of a run has the last wide one there was: half a page is never empty.
+        const was =
+          quick?.e.index === s.e.index - 1
+            ? quick
+            : shots
+                .slice(0, s.e.index)
+                .findLast((x) => x.w > x.h && x.moment !== s.moment && own(x)?.torn)
+        if (was !== quick) high = true
         const up: boolean = was ? !high : true
         // Both go on the same way, and the one that stays from where it was.
         const go = (0.04 * long) / 1000
@@ -560,7 +568,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
           : []),
         // It is there as a whole on the page after it.
         ...(flat &&
-        !mine.cut &&
+        (!mine.cut || (s === shots[0] && !st.title)) &&
         long >= TRAVEL &&
         after &&
         after !== last &&
@@ -572,7 +580,9 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         pages -
         used.get(k)! +
         (k === 'spill' ? 2 : 0) +
-        (passed && (k === 'pair' || k === 'bands') ? 99 : 0)
+        (passed && (k === 'pair' || k === 'bands') ? 99 : 0) +
+        // A wide one alone at the start is mostly paper, unless there is a title on it.
+        (k === 'travel' && s === shots[0] && !st.title ? 99 : 0)
       const kind =
         can.toSorted((x, y) => unused(y) - unused(x))[0] ??
         (alone.has(s.moment) || (flat && old.length) ? 'guests' : 'stand')
@@ -693,6 +703,24 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   /** The photo on all of the canvas from then on, whoever it is of in the middle, slowly nearer. */
   function wholeCanvas(s: Shot, from: Us): void {
     const b = s.subject
+    const [w, long] = [s.w * Math.max(W / s.w, H / s.h), s.clip.duration - from]
+    if (w > 1.3 * W && !s.moving) {
+      // Of a wide one there is more at the sides: it goes by, over everybody who is in it.
+      const mid = (b ? b.x + b.w / 2 : s.fx) * w
+      const wish = b ? Math.max(0.07 * W, b.w * w * 1.1 - W) / 2 : 0.07 * W
+      const far = Math.min(wish, (0.21 * long) / 1000)
+      const pose = (to: number): Pose => ({
+        ...filling(s, FULL),
+        x: clamp(W / 2 - (mid + to * far - w / 2), W - w / 2, w / 2),
+      })
+      s.clip.motionOrigin = clone(st.run.origin)
+      setPoses(s.clip, [
+        { t: 0, pose: pose(-side) },
+        ...(from ? [{ t: from, pose: pose(-side) }] : []),
+        { t: s.clip.duration, pose: pose(side) },
+      ])
+      return
+    }
     // Where all of them can be seen they are; else what was found to look at.
     const fx = b && b.w * s.w <= W * 1.1 ? b.x + b.w / 2 : s.fx
     const at = (zoom: number) => filling({ ...s, fx }, FULL, zoom)
