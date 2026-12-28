@@ -269,7 +269,7 @@ const shownOf = (some: Asset[], target: number, words?: string) => {
           const on = layers.filter(
             (c) => c.start >= e.start - 1000 && c.start + c.duration <= e.end + 1000,
           )
-          const page = on.some((c) => c.backdrop && !c.name?.endsWith('Piece by piece'))
+          const page = on.some((c) => /Print of it|Part of it|Two parts/.test(c.name ?? ''))
           return {
             page,
             long: e.end - e.start,
