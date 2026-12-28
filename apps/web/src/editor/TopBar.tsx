@@ -18,6 +18,7 @@ import { useEditor, useSyncInfo } from '@/state/selectors.ts'
 import { useUploads } from '@/state/uploads.ts'
 import { ExportDialog, RESOLUTION_LABEL } from './export/ExportDialog.tsx'
 import { loadExportSettings } from './export/estimate.ts'
+import { VideoBar } from './export/VideoBar.tsx'
 import { setStageActionsSlot } from './layout.ts'
 import { ProjectName } from './ProjectName.tsx'
 import { setEditorMode, useEditorMode } from './mode.ts'
@@ -238,51 +239,54 @@ export function TopBar() {
   // Re-read on every render: the dialog saves the choice as it changes.
   const resolution = RESOLUTION_LABEL[loadExportSettings().resolution]
   return (
-    <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 text-fg lg:h-14 lg:pr-4">
-      <IconButton
-        label="Back to your reels"
-        icon={<ChevronLeft size={24} strokeWidth={1.75} />}
-        onClick={() => {
-          // Leave immediately; the session keeps flushing in the background.
-          void flushProject().catch(() => undefined)
-          void navigate('/')
-        }}
-      />
-      <ModeSwitch />
-      <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:justify-end max-sm:overflow-hidden sm:ml-3">
-        <span className="contents max-sm:hidden">
-          <ProjectName />
-        </span>
-        <SyncBadge />
-      </div>
-      {phone && <AutoEditResultTools />}
-      <Activity />
-      <div ref={setStageActionsSlot} className="contents" />
-      <button
-        type="button"
-        onClick={openExport}
-        aria-label={`Export settings: ${resolution}`}
-        data-testid="export-quality"
-        // On phones Export opens the same settings.
-        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg max-sm:hidden"
-      >
-        {resolution}
-        <ChevronDown size={14} aria-hidden />
-      </button>
-      <button
-        type="button"
-        onClick={openExport}
-        data-testid="export-open"
-        // Extend the hit area vertically without encroaching on Preview options.
-        className={cn(
-          "pressable relative ml-1 inline-flex h-9 shrink-0 items-center rounded-md px-3 text-small font-semibold before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] sm:px-4",
-          // Solid once there is an edit to export; before that the solid button is the edit itself.
-          ready ? 'bg-accent text-accent-fg hover:bg-accent-hover' : 'text-fg hover:bg-surface-2',
-        )}
-      >
-        Export
-      </button>
-      <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
-    </header>
+    <>
+      <header className="flex h-11 shrink-0 items-center pr-2 sm:gap-1 sm:pl-2 min-[430px]:pr-3 text-fg lg:h-14 lg:pr-4">
+        <IconButton
+          label="Back to your reels"
+          icon={<ChevronLeft size={24} strokeWidth={1.75} />}
+          onClick={() => {
+            // Leave immediately; the session keeps flushing in the background.
+            void flushProject().catch(() => undefined)
+            void navigate('/')
+          }}
+        />
+        <ModeSwitch />
+        <div className="flex min-w-0 flex-1 items-center gap-1 max-sm:justify-end max-sm:overflow-hidden sm:ml-3">
+          <span className="contents max-sm:hidden">
+            <ProjectName />
+          </span>
+          <SyncBadge />
+        </div>
+        {phone && <AutoEditResultTools />}
+        <Activity />
+        <div ref={setStageActionsSlot} className="contents" />
+        <button
+          type="button"
+          onClick={openExport}
+          aria-label={`Export settings: ${resolution}`}
+          data-testid="export-quality"
+          // On phones Export opens the same settings.
+          className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md px-2.5 text-small font-medium text-muted tabular-nums transition-colors duration-100 hover:bg-surface-2 hover:text-fg max-sm:hidden"
+        >
+          {resolution}
+          <ChevronDown size={14} aria-hidden />
+        </button>
+        <button
+          type="button"
+          onClick={openExport}
+          data-testid="export-open"
+          // Extend the hit area vertically without encroaching on Preview options.
+          className={cn(
+            "pressable relative ml-1 inline-flex h-9 shrink-0 items-center rounded-md px-3 text-small font-semibold before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] sm:px-4",
+            // Solid once there is an edit to export; before that the solid button is the edit itself.
+            ready ? 'bg-accent text-accent-fg hover:bg-accent-hover' : 'text-fg hover:bg-surface-2',
+          )}
+        >
+          Export
+        </button>
+        <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} />
+      </header>
+      {!exportOpen && <VideoBar onOpen={openExport} />}
+    </>
   )
 }

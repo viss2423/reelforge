@@ -335,10 +335,9 @@ export const useDuplicateProject = () => {
 export const useStartExport = () => {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: async (v: { projectId: string; settings: ExportSettings }) =>
-      (await api.patiently(() => api.jobs({ projectId: v.projectId, active: true }))).find((j) =>
-        isRunningExport(j, v.projectId),
-      ) ?? api.startExport(v.projectId, v.settings),
+    // (The host answers with the one that is there when it is the same video.)
+    mutationFn: (v: { projectId: string; settings: ExportSettings }) =>
+      api.startExport(v.projectId, v.settings),
     onSuccess: (job) => {
       qc.setQueryData<Job[]>(qk.jobs, (l) => upsertById(l, job) ?? [job])
     },
