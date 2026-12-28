@@ -46,7 +46,16 @@ import { syncToBeats, type BeatSyncOptions } from './beats.ts'
 import { EDIT_STYLES, editStyle, type EditStyle, type EditStyleId } from './editstyle.ts'
 import { clone, OpError } from './errors.ts'
 import { insertMediaClip } from './insert.ts'
-import { coverSize, movesFor, photoMotion, type Focus, type PhotoMove } from './kenburns.ts'
+import {
+  coverSize,
+  keepsIn,
+  movesFor,
+  photoMotion,
+  type Focus,
+  type PhotoMotion,
+  type PhotoMotionInput,
+  type PhotoMove,
+} from './kenburns.ts'
 import {
   TEXT_ROLES,
   capHeight,
@@ -132,6 +141,8 @@ export interface ShotDirection {
   frame?: { scale: number; x: number; y: number }
   /** How far the move goes: the scale it starts (or, moving out, ends) at and what it adds. */
   push?: { base: number; by: number }
+  /** The move is only there because the photo is up for long: it takes nobody out of the picture. */
+  slow?: boolean
   /** Its own grade, on top of the style's; a clip the creator graded keeps theirs. */
   grade?: Partial<Adjustments>
   /** Dissolves into the shot over this long; without it the cut is hard. */
@@ -1777,11 +1788,22 @@ function moveShots(
     let move: PhotoMove
     const direction = momentOf.get(c)?.direction
     if (direction?.frame && c.fit === 'cover') {
+      const from = direction.frame
+      // One that is up for long comes a little nearer all the time, but nobody leaves it.
+      const by = (k: number) => ({
+        scale: from.scale * k,
+        x: 540 + (from.x - 540) * k,
+        y: 960 + (from.y - 960) * k,
+      })
+      const near =
+        !c.view && c.duration <= 1.8 * SEC
+          ? from
+          : c.view || !f?.box || keepsIn(f.box, asset ?? {}, [from, by(1.05)])
+            ? by(1.05)
+            : by(1.015)
       for (const k of ['scale', 'x', 'y'] as const) {
-        const value = direction.frame[k]
-        // One of so few photos is up for long: it comes a little nearer all the time.
-        const mid = { scale: 0, x: 540, y: 960 }[k]
-        const end = c.view ? mid + (value - mid) * 1.05 : value
+        const value = from[k]
+        const end = near[k]
         c.transform[k].keyframes = [
           { t: 0, value, easing: 'linear' },
           { t: c.duration, value: Math.round(end * 1000) / 1000, easing: 'linear' },
@@ -1857,7 +1879,7 @@ function moveShots(
       move = allowed.find((_, k) => (x -= weights[k] ?? 0.05) < 0) ?? allowed[0] ?? 'still'
     }
     const calmZoom = style.id === 'natural' || style.id === 'minimal' ? 0.09 : 0.12
-    const motion = photoMotion({
+    const wanted: PhotoMotionInput = {
       move,
       lockFocus: template || style.id === 'natural',
       duration: c.duration,
@@ -1876,7 +1898,19 @@ function moveShots(
       ...(punched.has(c) ? { base: 1 + Math.max(0.12, zoom) } : {}),
       ...(direction?.push ? { base: direction.push.base, zoom: direction.push.by } : {}),
       ...(punchAt !== undefined && move !== 'still' && c.fit === 'cover' ? { punchAt } : {}),
-    })
+    }
+    let motion = photoMotion(wanted)
+    if (direction?.slow && f?.box) {
+      const ends = ({ scale, x, y }: PhotoMotion) =>
+        [0, -1].map((i) => ({
+          scale: scale.at(i)!.value,
+          x: x.at(i)!.value,
+          y: y.at(i)!.value,
+        }))
+      const still = ends(photoMotion({ ...wanted, move: 'still' }))[0]!
+      if (!keepsIn(f.box, asset ?? {}, [still, ...ends(motion)]))
+        motion = photoMotion({ ...wanted, move: move === 'out' ? 'out' : 'in', zoom: 0.015 })
+    }
     if (c.fit !== 'cover') {
       // Contain/fill frames show their edges anyway: zoom only, centred.
       c.transform.scale.keyframes = motion.scale

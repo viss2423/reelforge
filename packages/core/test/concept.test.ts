@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyConcept,
   assembleAutoEdit,
+  coverSize,
   Asset as AssetSchema,
   evaluate,
   hueGap,
@@ -468,6 +469,105 @@ describe('An idea on the timeline', () => {
           ]).toEqual([id, true])
         }
       }
+  })
+
+  it.each([
+    [5, 30],
+    [8, 30],
+    [8, 60],
+  ])('no photo that fills the screen stands still for long: %i photos in %i s', (n, seconds) => {
+    const hues = ['#c02020', '#20a040', '#2040c0', '#d0a010', '#8020a0']
+    const having = (base: (i: number) => Partial<PictureRead>): Asset[] =>
+      photos(
+        Array.from({ length: n }, (_, i) => ({
+          ...base(i),
+          subject: { x: 0.3, y: 0.05 + 0.1 * (i % 3), w: 0.3, h: 0.5 },
+        })),
+      )
+    const sets = [
+      having((i) => ({ ...day[i], subjects: ['dog'] })),
+      having((i) => wedding[i]!),
+      having((i) => ({ palette: [{ hex: hues[i % 5]!, share: 0.8 }], colour: 0.9 })),
+    ]
+    const seen = new Set<ConceptId>()
+    const faults: unknown[] = []
+    for (const media of sets)
+      for (const { id } of makeConcepts(readReel(media)!, {
+        target: seconds * SEC,
+        style: 'natural',
+      })) {
+        seen.add(id)
+        // (There it is the paper that moves.)
+        if (id === 'collage') continue
+        const { layout, p } = run(media, { idea: id, seconds })
+        const over = p.tracks.flatMap((x) => (x.kind === 'overlay' ? x.clips : []))
+        for (const e of layout) {
+          const c = e.clip as MediaClip
+          const { x, y, scale } = c.transform
+          let still = 0
+          for (let t = 100_000; t + 100_000 <= c.duration; t += 100_000) {
+            const on = e.start + t
+            const alive =
+              [x, y, scale].some((v) => evaluate(v, t) !== evaluate(v, t + 100_000)) ||
+              over.some((o) => o.start <= on && on < o.start + o.duration)
+            still = alive ? 0 : still + 100_000
+            if (still === 2 * SEC) faults.push([id, 'stands still', e.start])
+          }
+          // Slow: no more way than a photo gets that is up for two seconds. And no head cut off.
+          const way = evaluate(scale, c.duration - 500_000) / evaluate(scale, 500_000)
+          if (c.duration > 2.5 * SEC && Math.abs(way - 1) > 0.1) faults.push([id, 'fast', way])
+          const { subject } = media.find((a) => a.id === c.assetId)!.read!
+          const top = (t: number): number =>
+            evaluate(y, t) + (subject!.y - 0.5) * coverSize(1600, 1200).h * evaluate(scale, t)
+          if (c.duration > 1.8 * SEC && top(0) >= 0 && top(c.duration * 0.9) < -1)
+            faults.push([id, 'head', top(c.duration * 0.9)])
+        }
+      }
+    expect([...seen]).toEqual(expect.arrayContaining(['colours', 'match', 'chapters']))
+    expect(faults).toEqual([])
+  })
+
+  it('takes nobody out of the picture with the slow move of a long shot', () => {
+    // Two people, one at each edge of what the screen shows of a wide photo.
+    const box = { x: 0.1, y: 0.39, w: 0.477, h: 0.29 }
+    const media = photos(
+      Array.from({ length: 8 }, (_, i) => ({
+        palette: [{ hex: ['#c02020', '#20a040', '#2040c0', '#d0a010'][i % 4]!, share: 0.8 }],
+        colour: 0.9,
+        subject: box,
+      })),
+    ).map((a) => ({
+      ...a,
+      subject: { ...box, fx: 0.336, fy: 0.5, source: 'face' as const, faces: 2, confidence: 0.9 },
+    }))
+    const { clips } = run(media, { idea: 'colours', seconds: 30 })
+    const { w } = coverSize(1600, 1200)
+    const long = clips.slice(0, -1).filter((c) => c.duration > 2 * SEC) as MediaClip[]
+    expect(long.length).toBeGreaterThan(3)
+    for (const c of long) {
+      const { x, scale } = c.transform
+      // (Into the next one through its print is another matter: the last beat of it.)
+      const during = [0.4 * SEC, 0.75 * c.duration]
+      const out = during.map((t) => {
+        const [at, s] = [evaluate(x, t), evaluate(scale, t)]
+        const left = at + (box.x - 0.5) * w * s
+        return Math.max(-left, left + box.w * w * s - 1080)
+      })
+      // It moves, and they are as much in it as on the photo that stands still.
+      expect(out[0]).not.toBe(out[1])
+      expect(Math.abs(out[0]! - out[1]!)).toBeLessThan(16)
+      expect(Math.max(...during.map((t) => evaluate(scale, t)))).toBeLessThan(1.02)
+    }
+  })
+
+  it('a quick reel keeps its contrast of moving and standing shots', () => {
+    const media = photos(Array.from({ length: 15 }, (_, i) => wedding[i % wedding.length]!))
+    const { clips } = run(media, { idea: 'chapters', seconds: 10 })
+    const still = clips.filter((c) => {
+      const { x, y, scale } = (c as MediaClip).transform
+      return [x, y, scale].every((v) => evaluate(v, 0) === evaluate(v, c.duration))
+    })
+    expect(still.length).toBeGreaterThan(3)
   })
 
   it('leaves a recording cut into parts to its own story', () => {
