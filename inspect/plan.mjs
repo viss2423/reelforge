@@ -274,7 +274,7 @@ const ROUNDS = {
   try: [
     {
       id: 'pages',
-      ref: 'd012032f5c3606572cb1764f6ab37f1888b72552',
+      ref: '6240ef4e7ccca0f4bd8e47222d04caa61e5d8909',
       shards: 3,
       cases: [
         ...comparePages,
@@ -285,10 +285,10 @@ const ROUNDS = {
       ],
     },
     {
-      id: 'plain',
-      ref: '0b208f21765f96af97a8ebbca37665991ef14d38',
-      shards: 2,
-      cases: comparePages,
+      id: 'previous',
+      ref: 'd012032f5c3606572cb1764f6ab37f1888b72552',
+      shards: 1,
+      cases: [c('full-40', 40, 10, S, handmade)],
     },
   ],
   last: [
