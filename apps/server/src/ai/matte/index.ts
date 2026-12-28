@@ -249,8 +249,7 @@ export const matteJob: JobDefinition = {
   handler: async (ctx): Promise<MatteResult> => {
     const opts = parsePayload(MattePayloadSchema, ctx.payload)
     const { asset } = resolveAsset(ctx, opts.assetId)
-    // (The smallest copy that is still larger than the matte.)
-    const file = await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset, 1440)
+    const file = await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset)
     if (asset.kind === 'audio') throw new Error('background removal needs a video or image')
     const wanted = opts.model === 'auto' ? undefined : opts.model
     const out = matteFile(ctx.paths, asset.id)

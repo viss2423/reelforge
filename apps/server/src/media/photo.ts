@@ -45,7 +45,10 @@ export interface PhotoWork {
   tiles?: number | undefined
   /** JPEGs of an exact size beside them: what lists and the timeline show. */
   small?: readonly { width: number; height: number; quality: number; file: string }[]
-  /** The picture itself (PPM), for what works on it next: that needs no other read. */
+  /**
+   * The picture itself (PPM), for what works on it next: that needs no other read. Made of the
+   * smallest copy, as when it is read from there: the models find the same things in it.
+   */
   frames?: readonly { scale: string; file: string }[]
 }
 
@@ -82,24 +85,27 @@ const oneOf = (x: PhotoWork, k: number): { graph: string[]; args: string[] } => 
       codec: jpeg(s.quality),
       file: s.file,
     })),
-    ...(x.frames ?? []).map((f) => ({
-      steps: [f.scale, 'format=rgb24'],
-      codec: ['-c:v', 'ppm'],
-      file: f.file,
-    })),
   ]
+  const frames = x.frames ?? []
+  const last = x.outputs.length - 1
   const first = [fit(x.outputs[0]!.side), ...colours, `format=${planar}`, `split=${made.length}`]
   return {
     graph: [
       `${x.tiles === undefined ? `[${k}:v]` : `[${k}:g:${x.tiles}]`}${first.join(',')}${made.map((_, i) => `[s${k}_${i}]`).join('')}`,
-      ...made.map(({ steps }, i) => `[s${k}_${i}]${steps.join(',')}[o${k}_${i}]`),
+      ...made.map(({ steps }, i) => {
+        const all = i === last && frames.length ? [...steps, `split=${frames.length + 1}`] : steps
+        const more = i === last ? frames.map((_, n) => `[c${k}_${n}]`).join('') : ''
+        return `[s${k}_${i}]${all.join(',')}[o${k}_${i}]${more}`
+      }),
+      ...frames.map((f, n) => `[c${k}_${n}]${f.scale},format=rgb24[o${k}_${made.length + n}]`),
     ],
-    args: made.flatMap(({ codec, file }, i) =>
-      [
-        `-map [o${k}_${i}] -map_metadata -1 -frames:v 1`.split(' '),
-        // Else room for one picture per core, for the one there is: 3.6 GB for a photo.
-        ['-threads', '1', ...codec, '-update', '1', '-f', 'image2', file],
-      ].flat(),
+    args: [...made, ...frames.map(({ file }) => ({ codec: ['-c:v', 'ppm'], file }))].flatMap(
+      ({ codec, file }, i) =>
+        [
+          `-map [o${k}_${i}] -map_metadata -1 -frames:v 1`.split(' '),
+          // Else room for one picture per core, for the one there is: 3.6 GB for a photo.
+          ['-threads', '1', ...codec, '-update', '1', '-f', 'image2', file],
+        ].flat(),
     ),
   }
 }

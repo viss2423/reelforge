@@ -241,6 +241,20 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     await near('paper', 1100)
   })
 
+  it('puts aside the picture that a read of the copy gives, in fine detail too', async () => {
+    const f = path.join(root, 'detail.jpg')
+    const busy = 'testsrc2=s=3000x2000,noise=alls=40'
+    await run(t.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', busy, '-frames:v', '1', f])
+    const a = await added(f, 'image/jpeg')
+    await photoCopies(deps(), a)
+    const aside = await readFrame(frameFile(paths, a.id, 'look'))
+    const read = await pixels(await photoFile(deps(), a, 1440), 'scale=640:-2:flags=area')
+    // Straight from the photo, single pixels are up to 130 away: the models then find other things.
+    const most = aside.data.reduce((m, v, i) => Math.max(m, Math.abs(v - read[i]!)), 0)
+    expect(aside.data).toHaveLength(read.length)
+    expect(most).toBeLessThan(40)
+  })
+
   it('takes only so many large photos together', () => {
     const of = (...mp: number[]) => together(mp.map((x) => ({ width: 1000, height: x * 1000 })))
     expect(of(12, 12, 12, 12, 12)).toHaveLength(4)
