@@ -276,6 +276,15 @@ const fieldOf = (s: Shot): string => {
   if (!best || best.s < 0.08) return '#E9E4DA'
   return hsl(best.h, clamp(best.s * 1.15, 0.3, 0.78), clamp(best.l, 0.36, 0.66))
 }
+/** One ground for the whole reel: the colour of its opening, as a paper would have it. */
+export const groundOf = (st: Stage): string => {
+  const c = hueOf(fieldOf(st.shots.find((s) => !s.moving) ?? st.shots[0]!))
+  const light = st.shots.reduce((n, s) => n + (s.read?.brightness ?? 0.5), 0) / st.shots.length
+  // Yellows and greens of a middle lightness are mud: those are pale.
+  const mud = c.h > 35 && c.h < 170
+  const own = hsl(c.h, Math.min(mud ? 0.3 : 0.38, c.s * 0.7), mud ? 0.85 : clamp(c.l, 0.36, 0.52))
+  return light < 0.3 || c.s < 0.12 || !st.legible(own) ? paperOf(st) : own
+}
 /** Nearly black, with a trace of the picture's darkest colour. */
 const darkOf = (s: Shot): string => {
   const d = (s.read?.palette ?? []).map((c) => hueOf(c.hex)).toSorted((a, b) => a.l - b.l)[0]
@@ -288,7 +297,7 @@ const INK = '#191714'
  * What the pictures lie on, from their own light and colour: nearly black for a night, white or
  * grey where there is little colour, else a muted tint of the colour they share.
  */
-export const paperOf = (st: Stage): string => {
+const paperOf = (st: Stage): string => {
   const reads = st.shots.flatMap((s) => s.read ?? [])
   const mean = (of: (r: PictureRead) => number): number =>
     reads.reduce((n, r) => n + of(r), 0) / (reads.length || 1)
@@ -1067,6 +1076,8 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
         { x: 90, y: H - 290, width: 860, cap: [34, 42], lines: 2 },
       )
   }
+  // In a reel of several looks it can come back in the middle, as it was.
+  if (st.only && st.only !== first && st.only !== last) return open(st.only, false)
   open(first, !!st.title)
   // A closer look, on the picture itself.
   const s = turns.find((x) => x !== first && x !== last)
@@ -1599,7 +1610,12 @@ const mosaic = (n: number, area: Rect): Rect[] => {
 const MOSAIC_MOST = 16
 
 /** The newest picture large, those before it in a wall over it that grows with every cut. */
-export const wall = (st: Stage, on: readonly Shot[] = st.shots): void => {
+export const wall = (
+  st: Stage,
+  on: readonly Shot[] = st.shots,
+  /** So many small ones at most: the newest. */
+  most = MOSAIC_MOST - 1,
+): void => {
   const photos = st.shots.filter((s) => !s.moving)
   if (photos.length < SHEET_MIN) return bands(st)
   const last = st.shots.at(-1)!
@@ -1623,7 +1639,7 @@ export const wall = (st: Stage, on: readonly Shot[] = st.shots): void => {
     }
     const prev = photos[n - 1]!
     const others = st.once(photos.slice(0, n), [prev]).filter((x) => x.moment !== s.moment)
-    const before = (others.length ? others : [prev]).slice(1 - MOSAIC_MOST)
+    const before = (others.length ? others : [prev]).slice(-most)
     const high = before.length < 4 ? 640 : 860
     const cells = mosaic(before.length, over({ x: 0, y: 0, w: W, h: high }))
     const at = over({ x: 0, y: high - 1, w: W, h: H - high + 2 })
@@ -1649,9 +1665,16 @@ const PLACES = [
   { x: 120, y: -400, turn: -2.5 },
 ] as const
 
-/** Over a whole reel, or over a part of one: the last of `shots` has the canvas to itself. */
-export const pile = (st: Stage, shots: readonly Shot[] = st.shots): void => {
-  const photos = shots.filter((s) => !s.moving)
+/**
+ * Over a whole reel, or over a part of one: the last of `shots` has the canvas to itself, and those
+ * of `before` lie there already.
+ */
+export const pile = (
+  st: Stage,
+  shots: readonly Shot[] = st.shots,
+  before: readonly Shot[] = [],
+): void => {
+  const photos = [...before, ...shots].filter((s) => !s.moving)
   const print = (s: Shot, on: Shot, n: number): MediaClip => {
     const ratio = clamp(s.h / s.w, 0.8, 1.3)
     const w = ratio > 1 ? 720 : 860

@@ -30,6 +30,7 @@ const KINDS: Readonly<Record<ConceptId, readonly Kind[]>> = {
   match: ['window', 'pan', 'pair', 'print'],
   pulse: ['pieces', 'pair', 'pieces', 'window'],
   collage: ['print', 'window'],
+  mix: ['print', 'window'],
 }
 
 const hex = (h: number, s: number, l: number): HexColor => {

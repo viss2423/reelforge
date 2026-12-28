@@ -217,6 +217,7 @@ export const RUNS = {
   print: 'Print',
   sheet: 'Sheet',
   paper: 'Paper',
+  pass: 'Passage',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
@@ -364,7 +365,10 @@ export function holdToCuts(p: Project): () => void {
         // off the preview; an end on the cut stays exactly there.
         const from = h.by === 'start' ? e.start + h.after : e.end - c.duration
         const to = h.by === 'start' ? wholeFrame(from + c.duration, p.settings.fps) : e.end
-        c.start = wholeFrame(from, p.settings.fps)
+        // One that begins with its shot begins with it to the microsecond, or the shot would be
+        // seen without it for a frame, or it would lie over the page before.
+        const first = h.by === 'start' && near(h.after, 0)
+        c.start = first ? e.start : wholeFrame(from, p.settings.fps)
         c.duration = to - c.start
       }
       sortTrack(t)

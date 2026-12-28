@@ -106,6 +106,10 @@ const conceptIdeas: Readonly<Record<ConceptId, { name: string; description: stri
     name: 'Handmade',
     description: 'Your photos cut out, torn and laid down on paper, frame by frame.',
   },
+  mix: {
+    name: 'Mixed',
+    description: 'Two or three looks in one reel, each where it suits the pictures.',
+  },
 }
 
 const routes = {

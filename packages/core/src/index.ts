@@ -33,6 +33,15 @@ export * from './chatHelp.ts'
 export * from './effectparams.ts'
 export * from './transitionparams.ts'
 export * from './reel/techniques.ts'
+export {
+  MIXES,
+  looksOf,
+  planMixes,
+  besideEachOther,
+  type MixAsk,
+  type MixPart,
+  type MixPlan,
+} from './reel/mix.ts'
 export { applySignature, type Signature, type SignatureRun } from './reel/signatures.ts'
 export * from './reel/soundkit.ts'
 export * from './reel/paper.ts'

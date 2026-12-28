@@ -5,6 +5,7 @@
  * `assembleAutoEdit` carries out. Another idea of the same pictures is another edit: its own
  * order, rhythm, movement and cuts.
  */
+import { planMixes, type MixPlan } from './mix.ts'
 import { enoughPrints } from './paper.ts'
 import type { MusicMood } from '../music.ts'
 import type { AutoEditMoment, AutoEditPlan, ShotDirection } from '../ops/autoedit.ts'
@@ -36,6 +37,7 @@ export const CONCEPT_IDS = [
   'match',
   'pulse',
   'collage',
+  'mix',
 ] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
 
@@ -107,6 +109,7 @@ const IDEA_WORDS: Readonly<Record<ConceptId, RegExp>> = {
   pulse: /\b(rhythm|bursts?|loud|contrast)\b/i,
   collage:
     /\b(collages?|hand ?-?made|paper|scrap ?-?books?|cut ?-?outs?|stop ?-?motion|diy|craft\w*|sticker look)\b/i,
+  mix: /\b((mix(ed|ture)?|variety|combin\w*|different|several|many|more than one)( of)?( \w+)? (looks?|styles?|templates?)|(looks|styles|templates) together)\b/i,
 }
 
 /** The idea these words ask for by name: they get that one, however often they had it. */
@@ -120,6 +123,7 @@ const CALLED: Readonly<Partial<Record<ConceptId, readonly [RegExp, string]>>> = 
   match: [/\b(match[- ]?cuts?|same frame)\b/i, 'a match cut'],
   closer: [/\b(close[- ]?ups|details)\b/i, 'a reel of details'],
   chapters: [/\bchapters\b/i, 'a reel in chapters'],
+  mix: [IDEA_WORDS.mix, 'several looks in one reel'],
 }
 
 /** What to say when a look was asked for by name and the reel has got another one. */
@@ -640,6 +644,60 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       })
     },
   },
+  // Two or three looks, each where it suits (mix.ts), in the order of the idea that suits best.
+  mix: {
+    fit: (reel, o) => {
+      if (reel.pictures.every((p) => p.group < 0)) return 0
+      const lead = leadOf(reel, o)
+      const shots = IDEAS[lead].shots(reel, 0, 0)
+      const [plan] = mixesFor(shots, reel, o.target, 0, () => 0)
+      return plan ? clamp(0.12 + plan.fit, 0, 0.8) : 0
+    },
+    shots: (reel, tempo, turn) =>
+      IDEAS[leadOf(reel, { target: 0, style: 'natural' })].shots(reel, tempo, turn),
+  },
+}
+
+/** The idea whose order a mix has: the one that suits best, whatever the looks are. */
+const leadOf = (reel: ReelRead, o: ConceptRequest): ConceptId =>
+  CONCEPT_IDS.filter((id) => id !== 'mix' && id !== 'collage')
+    .map((id) => ({ id, fit: IDEAS[id].fit(reel, o) - USUAL[id] }))
+    .toSorted((a, b) => b.fit - a.fit)[0]!.id
+
+/** How far apart the beats of the song are. */
+const beatOf = (plan: AutoEditPlan): Us | undefined => {
+  const beats = plan.music?.beats ?? []
+  const gaps = beats.slice(1).map((b, i) => b - beats[i]!)
+  return gaps.toSorted((a, b) => a - b)[gaps.length >> 1]
+}
+
+/** The mixes of looks for these pictures, in this order. */
+const mixesFor = (
+  shots: readonly ConceptShot[],
+  reel: ReelRead,
+  target: Us,
+  seed: number,
+  shapes: (id: string) => number,
+  beat?: Us,
+): MixPlan[] => {
+  const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
+  const fits = Object.fromEntries(
+    CONCEPT_IDS.flatMap((id) =>
+      id === 'mix' ? [] : [[id, IDEAS[id].fit(reel, { target, style: 'natural' })]],
+    ),
+  )
+  return planMixes({
+    target,
+    fits,
+    seed,
+    ...(beat ? { beat } : {}),
+    shots: shots.map((s) => ({
+      moving: !!read.get(s.assetId)?.moving,
+      lies: shapes(s.assetId),
+      turn: !!s.turn,
+      peak: s.part === 'peak',
+    })),
+  })
 }
 
 /** With fewer than this each has time enough of its own. */
@@ -673,6 +731,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   match: 0,
   pulse: 0.05,
   collage: 0,
+  mix: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
 const AGAIN = 3
@@ -691,6 +750,7 @@ const PHOTOS_FOR: Readonly<Record<ConceptId, number>> = {
   match: 3,
   pulse: 2,
   collage: 3,
+  mix: 5,
 }
 const NO_FORM = 0.35
 
@@ -1107,6 +1167,8 @@ function moveOf(
       return shot.part === 'close' ? 'in' : 'still'
     case 'pulse':
       return own
+    case 'mix':
+      return own
     case 'collage':
       // The paper is what moves.
       return shot.part === 'close' ? 'in' : 'still'
@@ -1196,6 +1258,7 @@ const TOLD_WITH: Readonly<Record<ConceptId, readonly string[]>> = {
   match: ['match', 'whip', 'poster-title'],
   pulse: ['inside', 'whip', 'word-behind', 'poster-title'],
   collage: [],
+  mix: [],
 }
 
 /* ------------------------------------------------------------------ onto the plan */
@@ -1235,6 +1298,7 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
         .map((x) => x.i)
     }
     case 'collage':
+    case 'mix':
       return []
     case 'match':
       return middle.slice(0, 1).map((x) => x.i)
@@ -1252,10 +1316,12 @@ export const QUICK_FORM: Readonly<Record<ConceptId, 'wall' | 'pile' | 'bands' | 
   match: 'bands',
   pulse: 'bands',
   collage: 'paper',
+  // Only where none of its looks found room.
+  mix: 'wall',
 }
 /** What one sees of an idea in a reel with this long for each picture. */
 export const formOf = (id: string, each: Us): string =>
-  each < FORM_LEAST && id in QUICK_FORM ? QUICK_FORM[id as ConceptId] : id
+  id !== 'mix' && each < FORM_LEAST && id in QUICK_FORM ? QUICK_FORM[id as ConceptId] : id
 /** Then the last picture is up this much longer than the others, for all of them together. */
 const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   chapters: 2.4,
@@ -1265,6 +1331,7 @@ const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   match: 1.6,
   pulse: 1.6,
   collage: 4,
+  mix: 2,
 }
 
 /** The weights with time for the form at its places, taken evenly from the other shots. */
@@ -1311,7 +1378,23 @@ export function applyConcept(
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
-  const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
+  const lies = (id: string): number => {
+    const a = assets[id]
+    const shape = a?.width && a.height ? a.width / a.height : 1
+    return shape > 1.2 ? 1 : shape < 1 / 1.2 ? -1 : 0
+  }
+  const [mix] =
+    given.id === 'mix'
+      ? mixesFor(given.shots, reel, target, (first.seed ?? 0) + take, lies, beatOf(plan))
+      : ([] as MixPlan[])
+  /** Under a look that runs over it nobody sees a photo move. */
+  const under = new Set(
+    mix?.parts.flatMap((x) =>
+      x.to - x.from > 1 ? Array.from({ length: x.to - x.from }, (_, i) => x.from + i) : [],
+    ),
+  )
+  const formed =
+    given.id !== 'collage' && given.id !== 'mix' && target / given.shots.length >= FORM_LEAST
   const turns = formed
     ? turnsOf(given, reel)
     : given.id === 'collage'
@@ -1323,7 +1406,8 @@ export function applyConcept(
         target,
         turns,
       )
-    : given.shots.map((s, i, all) => (i === all.length - 1 ? FAST_LAST[given.id] : s.weight))
+    : (mix?.seconds ??
+      given.shots.map((s, i, all) => (i === all.length - 1 ? FAST_LAST[given.id] : s.weight)))
   const mid = weights.reduce((a, b) => a + b, 0) / weights.length
   const concept: Concept = {
     ...given,
@@ -1336,7 +1420,7 @@ export function applyConcept(
   const moves: PhotoMove[] = []
   const soft = !HARD.has(creative.style) && tempo < 0.5
   const camera =
-    concept.id === 'match'
+    concept.id === 'match' || mix
       ? undefined
       : target / concept.shots.length < RUSH
         ? runs(concept.shots)
@@ -1361,9 +1445,12 @@ export function applyConcept(
             ? 'out'
             : wanted
     // (On the pages made by hand it is the paper that moves.)
-    const slow = quick === 'still' && length > FROZEN && concept.id !== 'collage'
-    const move = slow ? slowly(ownMove(read, asset), moves) : quick
-    moves.push(move)
+    const slow =
+      (quick === 'still' && length > FROZEN && concept.id !== 'collage') ||
+      // Between looks that move, a picture that stands is a stop.
+      (!!mix && quick === 'still' && length > 0.8 * SEC && !under.has(i))
+    const move = under.has(i) ? 'still' : slow ? slowly(ownMove(read, asset), moves) : quick
+    if (!under.has(i)) moves.push(move)
     const before = concept.shots[i - 1]
     // A dissolve says that time has passed; anywhere else the cut is hard.
     const dissolve =
@@ -1406,6 +1493,7 @@ export function applyConcept(
         seed: creative.seed,
         take,
         ...(formed ? {} : { fast: true }),
+        ...(mix ? { mix: mix.parts } : {}),
       },
       template: {
         slots: concept.shots.map((s, i, all) => ({
@@ -1417,6 +1505,7 @@ export function applyConcept(
         })),
       },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
+      ...(mix?.reveal ? { revealAt: mix.reveal } : {}),
     },
   }
 }
