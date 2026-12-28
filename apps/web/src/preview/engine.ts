@@ -194,6 +194,10 @@ class Engine implements PreviewEngine {
   readonly #collect: Slot[] = []
   readonly #needed: VisualClip[] = []
   readonly #matted: VisualClip[] = []
+  /** The clips of now and the next second while playing, and which of them still wait in line. */
+  #ahead: VisualClip[] = []
+  #toHand: VisualClip[] = []
+  readonly #gpuBytes: number
   readonly #draws: LayerDraw[] = []
   #drawCount = 0
   readonly #fill = createLayerDraw()
@@ -265,6 +269,7 @@ class Engine implements PreviewEngine {
     const open = opts.openMedia ?? ((url: string) => new HttpByteSource(url))
     this.#files = new MediaFiles(open)
     this.#images = new ImageCache(budget.imageBytes)
+    this.#gpuBytes = budget.imageBytes
     this.#small = budget.small
     this.#touch = budget.touch
     this.#images.onLoad = this.#wake
@@ -1123,21 +1128,41 @@ class Engine implements PreviewEngine {
     s.drawCalls = comp.stats.draws
     s.renderWidth = w
     s.renderHeight = h
-    this.#warm(comp)
+    if (this.#toHand.length > 0) this.#handOver(comp)
     if ((s.framesComposited & 255) === 0) comp.sweep()
   }
 
   /**
-   * Hands the graphics chip the next picture that is to come, one a frame. At its cut it would
-   * have to take all of them at once, and the picture stands still for as long as that lasts.
+   * Hands the graphics chip a photo of the next second, one a frame: at the cut it would have to
+   * take all of them at once, and the picture stands still for as long as that lasts. Each photo
+   * gets one chance; without room for it the cut takes it, as it did before.
    */
-  #warm(comp: Compositor): void {
+  #handOver(comp: Compositor): void {
     if (comp.stats.uploads > 0) return
-    for (const clip of this.#needed) {
-      const src = this.#pool.get(clip)
+    for (let i = 0; i < this.#toHand.length; i++) {
+      const src = this.#pool.get(this.#toHand[i]!)
+      if (src && !src.info && !src.error) continue // on its way
+      this.#toHand.splice(i--, 1)
       const frame = src?.kind === 'image' ? src.frame(0) : null
-      if (frame && comp.prepare(frame.image)) return
+      if (frame && comp.gpuBytes < this.#gpuBytes && comp.prepare(frame.image)) return
     }
+  }
+
+  /** While playing, a photo that comes up gets in line, once. The line is empty on most frames. */
+  #lineUp(slots: readonly Slot[], n: number): void {
+    if (!this.#playing) {
+      this.#ahead.length = this.#toHand.length = 0
+      return
+    }
+    const before = this.#ahead
+    let same = before.length === n
+    for (let i = 0; same && i < n; i++) same = before[i] === slots[i]!.clip
+    if (same) return
+    const now = slots.slice(0, n)
+    this.#toHand = this.#toHand.filter((c) => now.some((s) => s.clip === c))
+    for (const { clip, local } of now)
+      if (local < 0 && clip!.type !== 'video' && !before.includes(clip!)) this.#toHand.push(clip!)
+    this.#ahead = now.map((s) => s.clip!)
   }
 
   /**
@@ -1397,6 +1422,7 @@ class Engine implements PreviewEngine {
       }
       slots[j + 1] = s
     }
+    this.#lineUp(slots, n)
     const clips = this.#needed
     clips.length = n
     for (let i = 0; i < n; i++) clips[i] = slots[i]!.clip!

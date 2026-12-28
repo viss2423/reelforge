@@ -3,7 +3,7 @@ import type { Asset } from '@reelforge/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPreviewEngine } from './engine.ts'
 import { createMediaStats } from './media/source.ts'
-import { asset, mainTrack, project, video } from './test/model.ts'
+import { asset, image, mainTrack, project, track, video } from './test/model.ts'
 
 const fake = vi.hoisted(() => ({
   play: vi.fn<(t: number) => void>(),
@@ -22,6 +22,11 @@ const fake = vi.hoisted(() => ({
   prefetch: vi.fn<(t: number) => void>(),
   layer: vi.fn<(target: string, d: { image: unknown }) => void>(),
   present: vi.fn<() => void>(),
+  prepare: vi.fn<(image: unknown) => boolean>(() => true),
+  /** What the graphics chip holds. */
+  gpuBytes: 0,
+  /** Pictures that are not here yet. */
+  missing: new Set<string>(),
   lag: 0,
   sound: undefined as { urlOf(id: string): string | undefined } | undefined,
 }))
@@ -32,6 +37,10 @@ vi.mock('./gl/compositor.ts', async (orig) => ({
     begin() {}
     clear() {}
     layer = fake.layer
+    prepare = fake.prepare
+    get gpuBytes() {
+      return fake.gpuBytes
+    }
     transition() {}
     present = fake.present
     dispose() {}
@@ -76,9 +85,12 @@ vi.mock('./audio/engine.ts', () => ({
   },
 }))
 class Source {
-  info = { width: 720, height: 1280, rotation: 0, duration: 10000000 }
   kind = 'element'
   constructor(readonly url: string) {}
+  get info() {
+    if (fake.missing.has(this.url)) return undefined
+    return { width: 720, height: 1280, rotation: 0, duration: 10000000 }
+  }
   want() {}
   frame(t: number) {
     const lag = this.url === 'b' ? fake.lag : 0
@@ -135,6 +147,8 @@ function harness() {
 }
 afterEach(() => {
   fake.lag = 0
+  fake.gpuBytes = 0
+  fake.missing.clear()
   fake.starting = undefined
   fake.lost = false
   fake.anchor = undefined
@@ -656,5 +670,99 @@ it('stops and says so when the next part of the song cannot be fetched', () => {
     expect(engine.time).toBeLessThan(fake.dry)
   } finally {
     end()
+  }
+})
+
+/** Photos of a second each, with a second one over each of them. */
+function photoReel() {
+  const S = 1_000_000
+  const h = harness()
+  vi.spyOn(performance, 'now').mockImplementation(() => ms)
+  let ms = 1000
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+  h.engine.setProject(
+    project([
+      mainTrack(ids.slice(0, 3).map((assetId) => image({ assetId, duration: S }))),
+      track(
+        'overlay',
+        ids.slice(3).map((assetId, i) => image({ assetId, start: i * S, duration: S })),
+      ),
+    ]),
+    Object.fromEntries(
+      ids.map((id) => [id, asset({ id, kind: 'image', mime: 'image/jpeg', duration: 0 })]),
+    ),
+  )
+  const run = (n: number) => {
+    for (let i = 0; i < n; i++) h.frame((ms += 33))
+  }
+  const handed = () => fake.prepare.mock.calls.map(([im]) => String(im).split('@')[0])
+  return { ...h, S, run, handed }
+}
+
+it('hands the photos of a cut to the graphics chip before it, one a frame, each once', () => {
+  const { engine, run, handed } = photoReel()
+  try {
+    engine.play()
+    run(1)
+    expect(handed()).toEqual(['b'])
+    run(1)
+    expect(handed()).toEqual(['b', 'e'])
+    run(20)
+    expect(handed()).toEqual(['b', 'e'])
+    run(20)
+    expect(engine.time).toBeGreaterThan(1_000_000)
+    expect(handed()).toEqual(['b', 'e', 'c', 'f'])
+    run(25)
+    expect(handed()).toEqual(['b', 'e', 'c', 'f'])
+  } finally {
+    engine.destroy()
+    vi.restoreAllMocks()
+  }
+})
+
+it('hands nothing over while the reel stands', () => {
+  const { engine, S, frame, handed } = photoReel()
+  try {
+    frame()
+    for (const t of [0.8, 0.9, 1.8, 0.95]) {
+      engine.seek(t * S)
+      frame()
+    }
+    expect(handed()).toEqual([])
+  } finally {
+    engine.destroy()
+    vi.restoreAllMocks()
+  }
+})
+
+it('leaves a photo to its cut when the graphics chip is full, and does not come back to it', () => {
+  const { engine, run, handed } = photoReel()
+  try {
+    fake.gpuBytes = 2 ** 32
+    engine.play()
+    run(5)
+    fake.gpuBytes = 0
+    run(20)
+    expect(handed()).toEqual([])
+    expect(engine.stats!.framesComposited).toBeGreaterThan(20)
+  } finally {
+    engine.destroy()
+    vi.restoreAllMocks()
+  }
+})
+
+it('hands a photo over that comes in late, as soon as it is here', () => {
+  const { engine, run, handed } = photoReel()
+  try {
+    fake.missing.add('b@2160')
+    engine.play()
+    run(5)
+    expect(handed()).toEqual(['e'])
+    fake.missing.clear()
+    run(1)
+    expect(handed()).toEqual(['e', 'b'])
+  } finally {
+    engine.destroy()
+    vi.restoreAllMocks()
   }
 })
