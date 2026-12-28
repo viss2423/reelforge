@@ -24,7 +24,7 @@ import { CLIP_SPEED_MAX, CLIP_SPEED_MIN, LOOK_IDS, type LookId } from './ops/sty
 import { EDIT_STYLE_IDS, type EditStyleId } from './ops/editstyle.ts'
 import { MAX_STEPS, readSteps, type EditStep } from './director.ts'
 import { normalizeRequest } from './spelling.ts'
-import { asksForCreative } from './asks.ts'
+import { asksForCreative, wantsAnother } from './asks.ts'
 import { asksForHandmade } from './reel/paper.ts'
 
 /* ------------------------------------------------------------------ intents */
@@ -1379,7 +1379,10 @@ export function parseChatRequest(text: string): ChatIntent[] {
     ...volume.raw,
     ...style.raw,
   ]
-  if (q.split(/ ?[,.;!] ?| and (?:then )?/).some((w) => asksForHandmade(w) || asksForCreative(w)))
+  if (
+    wantsAnother(q) ||
+    q.split(/ ?[,.;!] ?| and (?:then )?/).some((w) => asksForHandmade(w) || asksForCreative(w))
+  )
     raw.unshift({ intent: 'auto_edit' })
   const rest = style.rest
   const edits = (rest.trim() ? parseEditRequest(rest) : []).map((a) =>

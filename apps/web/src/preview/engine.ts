@@ -60,7 +60,13 @@ import {
   type LayerContext,
   type SourceInfo as LayerSource,
 } from './timeline/layers.ts'
-import { createFramePlan, TimelineIndex, type Slot, type VisualClip } from './timeline/resolve.ts'
+import {
+  createFramePlan,
+  TimelineIndex,
+  type FramePlan,
+  type Slot,
+  type VisualClip,
+} from './timeline/resolve.ts'
 import { sourceRateAt, sourceTimeAt } from './timeline/sourceTime.ts'
 
 /**
@@ -1101,14 +1107,17 @@ class Engine implements PreviewEngine {
       return
     }
     const fill = p.settings.backgroundBlur
-    if (plan.transition && plan.mainB.clip) {
+    const page = this.#pageOver(plan)
+    if (page >= 0) {
+      // Painted over in full by the first layer of the page, below.
+    } else if (plan.transition && plan.mainB.clip) {
       this.#mainFrame('a', plan.mainA, plan.overlays, plan.overlaysBelowMain, bg, fill, frameTime)
       this.#mainFrame('b', plan.mainB, plan.overlays, plan.overlaysBelowMain, bg, fill, frameTime)
       comp.transition(TRANSITION_ID[plan.transition], 1 - plan.progress)
     } else {
       this.#mainFrame('acc', plan.mainA, plan.overlays, plan.overlaysBelowMain, bg, fill, frameTime)
     }
-    for (let i = plan.overlaysBelowMain; i < plan.overlayCount; i++)
+    for (let i = Math.max(page, plan.overlaysBelowMain); i < plan.overlayCount; i++)
       this.#layer('acc', plan.overlays[i]!, frameTime)
     const bar = letterboxBar(p.settings.letterbox)
     if (bar > 0) comp.bars('acc', bar / 1920)
@@ -1136,6 +1145,16 @@ class Engine implements PreviewEngine {
     s.renderWidth = w
     s.renderHeight = h
     if ((s.framesComposited & 255) === 0) comp.sweep()
+  }
+
+  /** The topmost layer that lies on a page of its own, which hides all below it; -1 without. */
+  #pageOver(plan: FramePlan): number {
+    for (let i = plan.overlayCount - 1; i >= plan.overlaysBelowMain; i--) {
+      const { clip, local } = plan.overlays[i]!
+      if (!clip || clip.type === 'sticker' || !clip.backdrop) continue
+      if (this.#sourceOf(clip, sourceTimeAt(clip, local))) return i
+    }
+    return -1
   }
 
   /**

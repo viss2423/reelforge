@@ -211,6 +211,8 @@ const CREATIVE = [
   /^(?:there is |there's |it has |this has |has |with )?(?:0|zero|no|not enough|little|not any) creativity(?: here| in (?:it|this|the reel|the edit))?$/,
   /^(?:it|this|that|the reel|the edit|the editing)(?: is|'?s| isn'?t| is not| looks| needs?) ?(?:not |so |too |very |really |just |to be )*(?:un)?(?:more |very |that )*(?:creative|creativity|uncreative|basic|a slideshow|like a slideshow)(?: enough| at all)?$/,
   /^(?:surprise me|try something (?:else|new|different|creative)|(?:another|a new|a different) (?:edit|idea|version|style)|(?:edit|make) it (?:differently|again))$/,
+  /^(?:(?:i want|give me|show me|make|make it|do|try) )?something (?:completely|totally|entirely|very|really) (?:else|new|different)$/,
+  /^(?:(?:i want|give me|show me|make me|do) )something (?:else|new|different)$/,
 ]
 const KINDS_OF_EDIT =
   '(?:templates?|styles?|ideas?|layouts?|formats?|concepts?|looks?|techniques?|edits?)'
@@ -227,4 +229,22 @@ const COMBINES = [
 export const asksForCreative = (wish: string): boolean => {
   const q = plain(wish)
   return q.length > 0 && (CREATIVE.some((re) => re.test(q)) || COMBINES.some((re) => re.test(q)))
+}
+
+const DISLIKES =
+  /^(?:sorry |no |nope |hmm |i )*(?:do not|don'?t|didn'?t|did not) (?:really )?like (?:it|this|that|(?:the|this) (?:reel|edit|video|result|one))(?: at all| anymore| much)?(?: |$)/
+/** Nothing but "I don't like it": about the last change, if there was one just now. */
+export const dislikesIt = (message: string): boolean => {
+  const q = plain(message)
+  return DISLIKES.test(q) && !q.replace(DISLIKES, '').trim()
+}
+/**
+ * "I don't like it", on its own or with a wish for another one: the whole message, because
+ * "I don't like it, make it brighter" keeps the edit.
+ */
+export const wantsAnother = (message: string): boolean => {
+  const q = plain(message)
+  if (!DISLIKES.test(q)) return false
+  const rest = q.replace(DISLIKES, '').trim()
+  return !rest || asksForCreative(rest)
 }
