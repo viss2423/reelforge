@@ -164,6 +164,8 @@ export interface AutoEditOptions {
    * is better to wait for the words, a song and the cut-outs.
    */
   patient?: boolean
+  /** The longest wait for the paper of a handmade edit, when it is not the usual one. */
+  paperMs?: number
   /** Do not wait for the hook text: `AutoEditResult.words` has the variants with it later. */
   wordsLater?: boolean
   /** A look was asked for by name: the style may then change the colours of the pictures. */
@@ -1079,7 +1081,7 @@ export const planAutoEdit = async (
     const byHand = asked || pick({ torn: photos.length, cut: cuts }).ideaId === 'collage'
     if (byHand) {
       if (!papersHere) ctx.report(0.9, PAPER_LABEL)
-      const budget = asked || o.patient ? PAPER_WAIT_MS : PAPER_BUDGET_MS
+      const budget = o.paperMs ?? (asked || o.patient ? PAPER_WAIT_MS : PAPER_BUDGET_MS)
       await Promise.race([papersP, sleep(budget, ctx.signal).catch(() => undefined)])
     }
     // What is not there now comes too late for this reel.

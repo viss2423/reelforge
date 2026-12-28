@@ -56,8 +56,9 @@ import type {
 import type { SqliteStore, UploadPlace } from '../db/store.ts'
 import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
+import { findParakeet } from '../ai/transcribe/parakeet.ts'
 import { CUT_AHEAD } from '../media/jobs.ts'
-import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
+import { CUTS_WAIT_MS, ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
 import type { AppLogger } from '../logger.ts'
 import { musicServiceFor } from '../music/index.ts'
@@ -144,7 +145,13 @@ export interface MakerDeps {
   /** Gets ready what photos need, while they are still being sent. */
   warm?: () => Promise<void>
   /** Longest wait for what an edit is better with, and for what the reel cannot do without. */
-  waits?: { cutOuts?: number; all?: number; clips?: number; song?: number }
+  waits?: {
+    cutOuts?: number
+    all?: number
+    clips?: number
+    song?: number
+    paper?: number
+  }
 }
 
 /** Where the songs of the last reels are kept: the next one gets another. */
@@ -153,6 +160,10 @@ const TICK_MS = 1000
 const REMIND_TICKS = 10
 /** Asked of the creator: the photos are read, but not every one of them has to be cut out. */
 const CUT_OUTS_WAIT_MS = 60_000
+/** So many photos cut out are what most ideas can use. */
+const ENOUGH_AHEAD = 2
+/** The edit asks for its best moments this soon after it began. */
+const MOMENTS_MS = 2_000
 const ALL_WAIT_MS = 30 * 60_000
 const WARM_FROM_MS = 1_000
 const SONG_TRIES = 3
@@ -188,11 +199,12 @@ const NEEDS: ReadonlySet<JobKind> = new Set([
   'denoise',
 ])
 /** What the time left is made of. */
-const COUNTED: ReadonlySet<JobKind> = new Set([...NEEDS, 'scenes'])
+const COUNTED: ReadonlySet<JobKind> = new Set([...NEEDS, 'scenes', 'transcribe'])
 const CLASS: Partial<Record<JobKind, ResourceClass>> = {
   probe: 'io',
   proxy: 'gpu-proxy',
   matte: 'ai',
+  transcribe: 'ai',
 }
 
 /** What a job's time is remembered as: songs are not videos. */
@@ -230,6 +242,19 @@ export const assetsOf = (p: Project): Set<string> =>
     ),
   )
 
+/** The photos and videos of which only the subject is seen somewhere, or would be with a cut-out. */
+const seenCutOut = (p: Project): Set<string> => {
+  const clips = p.tracks.flatMap((t) => t.clips)
+  // Words behind somebody: whoever is separated on the main track stands in front of them.
+  const all = clips.some((c) => c.type === 'text' && c.behindSubject)
+  return new Set([
+    ...clips.flatMap((c) =>
+      'background' in c && c.background && c.background.mode !== 'keep' ? [c.assetId] : [],
+    ),
+    ...(all ? mainTrack(p).clips.flatMap((c) => ('assetId' in c ? (c.assetId ?? []) : [])) : []),
+  ])
+}
+
 /** What the photos show is not known yet: done sooner than told pleases, later does not. */
 const UNSURE = 1.15
 
@@ -243,6 +268,8 @@ interface Live {
   beside: Partial<Record<Beside, { from: number; to?: number; size: number }>>
   /** Ends the making of paper. */
   paper: AbortController
+  /** The clearest photos were not cut out first: a handmade edit then waits so much longer. */
+  owed: number
   song?: string
   /** The edit only waits for one of those. */
   waiting: boolean
@@ -261,6 +288,7 @@ export class ReelMaker {
   readonly token = randomBytes(32).toString('hex')
   /** Videos whose cuts were asked for: once, even when they cannot be found. */
   readonly #scanned = new Set<string>()
+  readonly #heard = new Set<string>()
   readonly #live = new Map<string, Live>()
   readonly #said = new Map<string, string>()
   readonly #listeners = new Set<(s: ReelStatus) => void>()
@@ -734,7 +762,10 @@ export class ReelMaker {
     if (e.type === 'asset') {
       if (e.asset.kind === 'video')
         for (const run of this.#all(true))
-          if (run.slots.some((s) => s.assetId === e.asset.id)) this.#scan(run)
+          if (run.slots.some((s) => s.assetId === e.asset.id)) {
+            this.#listen(run)
+            this.#scan(run)
+          }
       if (!e.asset.width && !e.asset.duration && e.asset.thumbnails !== 'failed') return
       for (const run of this.#all(true))
         if (run.slots.some((s) => s.assetId === e.asset.id && !s.clipId && !s.out)) {
@@ -766,6 +797,7 @@ export class ReelMaker {
       message: run.edited ? 'Finishing' : 'Looking at your clips',
       beside: {},
       paper: new AbortController(),
+      owed: 0,
       waiting: false,
       countdown: new Countdown(),
       told: { eta: 0, late: false, progress: 0 },
@@ -982,7 +1014,7 @@ export class ReelMaker {
     // The clock runs on whatever else is quick at the moment.
     const pace = Math.max(1, this.timings.pace())
     const left = pace * this.timings.left('paper', size, past / pace)
-    return Math.max(0, Math.min(left, PAPER_WAIT_MS - past))
+    return Math.max(0, Math.min(left, PAPER_WAIT_MS + live.owed - past))
   }
 
   /** The pieces a handmade edit would still have to wait for. */
@@ -1072,9 +1104,16 @@ export class ReelMaker {
     const p = store.getProject(run.projectId)
     const ids = p ? assetsOf(p) : new Set<string>()
     for (const s of run.slots) if (s.assetId && !s.out) ids.add(s.assetId)
+    // An edit only uses the cut-outs that were there; the others are for its next version.
+    const seen = p && run.edited ? seenCutOut(p) : ids
     return store
       .listJobs({ active: true })
-      .filter((j) => kinds.has(j.kind) && j.assetId !== undefined && ids.has(j.assetId))
+      .filter(
+        (j) =>
+          kinds.has(j.kind) &&
+          j.assetId !== undefined &&
+          (j.kind === 'matte' ? seen : ids).has(j.assetId),
+      )
   }
 
   /** Resolves when none of those jobs is left; false when that takes longer than `ms`. */
@@ -1214,12 +1253,30 @@ export class ReelMaker {
     }
   }
 
+  /**
+   * What is said in a video, as soon as it is here. The edit asks for it anyway, and would wait
+   * in line behind the photos that are cut out by then.
+   */
+  #listen(run: Run): void {
+    if (run.options.by === 'pro' || run.edited || run.state === 'cancelled') return
+    // (With another language, or the model for the graphics chip, the edit asks for it itself.)
+    if ((run.options.language ?? 'auto') !== 'auto' || !findParakeet(this.#d.paths.models)) return
+    for (const a of this.#videos(run)) {
+      if (!a.duration || a.hasAudio === false || a.transcript || this.#heard.has(a.id)) continue
+      this.#heard.add(a.id)
+      this.#d.queue().enqueue('transcribe', { assetId: a.id }, { assetId: a.id, priority: 12 })
+    }
+  }
+
   /** Before the edit, which would otherwise look for them itself, in the large file. */
   async #cuts(run: Run, signal: AbortSignal, cap: number): Promise<void> {
-    if (run.options.by === 'pro' || !this.#videos(run).some((a) => a.scenes === undefined)) return
-    await this.#quiet(run.projectId, new Set(['proxy']), signal, cap)
-    this.#scan(run)
-    await this.#quiet(run.projectId, new Set(['scenes']), signal, cap)
+    if (run.options.by === 'pro') return
+    this.#listen(run)
+    if (this.#videos(run).some((a) => a.scenes === undefined)) {
+      await this.#quiet(run.projectId, new Set(['proxy']), signal, cap)
+      this.#scan(run)
+    }
+    await this.#quiet(run.projectId, new Set(['scenes', 'transcribe']), signal, cap)
   }
 
   /** The clearest photos cut out before the edit, which can then use them. */
@@ -1229,17 +1286,31 @@ export class ReelMaker {
     const p = (run.adding && this.#made(run)?.before) || store.getProject(run.projectId)
     if (!p) return
     const h = await this.#load()
+    const live = this.#live.get(run.projectId)
+    const first = this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS
+    if (live) live.owed = 0
     this.#print(run)
     if (cutsAnything(paths)) {
       const busy = new Set(this.#jobsOf(run, CUTS).map((j) => j.assetId))
       const photos = [
         ...new Set(mainTrack(p).clips.flatMap((c) => ('assetId' in c ? (c.assetId ?? []) : []))),
       ]
-      for (const assetId of h.worthCutting(photos.flatMap((id) => store.getAsset(id) ?? [])))
-        if (!busy.has(assetId))
+      const assets = photos.flatMap((id) => store.getAsset(id) ?? [])
+      const has = (a: Asset) => a.matte !== undefined || busy.has(a.id)
+      // Those made while the photos came are enough, unless the opening one, which has the title,
+      // is not among them. A handmade reel is made of them: it gets the clearest.
+      const enough =
+        !wantsHandmade(run.options.words) &&
+        assets.filter((a) => a.matte?.status === 'ready').length >= ENOUGH_AHEAD &&
+        (!canCutOut(assets[0]?.subject) || has(assets[0]!))
+      const clearest = h.worthCutting(assets).filter((id) => !busy.has(id))
+      // Which look is the best is only known later. A handmade one gets that time then.
+      if (enough && live && clearest.length > 0) live.owed = first
+      if (!enough)
+        for (const assetId of clearest)
           queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
     }
-    await this.#quiet(run.projectId, CUTS, ctx.signal, this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS)
+    await this.#quiet(run.projectId, CUTS, ctx.signal, first)
   }
 
   /** Runs the app's edit on the project; false when the creator has reworked it. */
@@ -1302,6 +1373,7 @@ export class ReelMaker {
             {
               ...o,
               patient: true,
+              paperMs: PAPER_WAIT_MS + (this.#live.get(id)?.owed ?? 0),
               language: spokenLanguage(project),
               llm: this.#d.llm?.() ?? llmStatus(paths).installed,
               ...(noSong ? { autoMusic: false } : {}),
@@ -1382,10 +1454,18 @@ export class ReelMaker {
     const { tools, paths, store, bus, log } = this.#d
     return {
       sampleFilmstrips: sampleFilmstrips(tools.ffmpeg, paths, h.describeFrame),
-      papers: (assetIds, signal) => {
+      papers: async (assetIds, signal) => {
         // What is not there when the edit goes on comes too late: the prints begun before it too.
         const { paper } = this.#live.get(id) ?? {}
         signal.addEventListener('abort', () => paper?.abort(), { once: true })
+        // Every edit waits for its best moments, few for cut-outs: one begun first held them up.
+        const run = this.#get(id)
+        const until = Date.now() + (run && this.#videos(run).length ? MOMENTS_MS : 0)
+        const asked = () =>
+          store
+            .listJobs({ active: true })
+            .some((j) => j.kind === 'highlights' && j.projectId === id)
+        while (Date.now() < until && !asked()) await h.sleep(50, signal)
         return papersFor(
           {
             signal,
@@ -1395,6 +1475,7 @@ export class ReelMaker {
             ffmpeg: tools.ffmpeg,
             onMade: (asset) => bus.emit({ type: 'asset', asset }),
             warn: (err) => log.warn({ err }, 'no paper'),
+            waitMs: (this.#d.waits?.paper ?? CUTS_WAIT_MS) + (this.#live.get(id)?.owed ?? 0),
           },
           assetIds,
         )

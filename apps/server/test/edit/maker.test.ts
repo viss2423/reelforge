@@ -1,5 +1,6 @@
 /** A reel is finished by the host from the moment its clips are there, whatever the phone does. */
 import {
+  READ_VERSION,
   createProject,
   mainTrack,
   reelLength,
@@ -13,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as headless from '../../../web/src/headless.ts'
 import { matteModelPath } from '../../src/ai/matte/models.ts'
+import { parakeetFiles } from '../../src/ai/transcribe/parakeet.ts'
 import type { JobDefinition } from '../../src/contracts.ts'
 import { piecesOf, sheets } from '../../src/media/paper/index.ts'
 import type { MakerDeps } from '../../src/reels/maker.ts'
@@ -334,6 +336,48 @@ it('looks for the cuts of a video in its light copy, before the edit and once', 
   expect(asked).toEqual([['ready', { assetId: 'film', quick: true }]])
 })
 
+it('listens to a video before its light copy is there, and once', async () => {
+  let lighten = () => {}
+  const heard: unknown[] = []
+  await host({
+    definitions: [
+      highlights,
+      {
+        kind: 'proxy',
+        resource: 'gpu-proxy',
+        defaultPriority: 0,
+        handler: async (ctx) => {
+          await new Promise<void>((r) => (lighten = r))
+          const asset = ctx.store.patchAsset('film', { proxy: 'ready', scenes: [] })
+          ctx.emit({ type: 'asset', asset })
+        },
+      },
+      {
+        kind: 'transcribe',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: (ctx) => {
+          heard.push([ctx.store.getAsset('film')!.proxy, ctx.payload])
+          ctx.emit({ type: 'asset', asset: ctx.store.patchAsset('film', { transcript: [] }) })
+          return Promise.resolve({ words: [], language: 'en', segments: [] })
+        },
+      },
+    ],
+  })
+  const { dir } = parakeetFiles(h.paths.models)
+  await mkdir(dir, { recursive: true })
+  for (const f of Object.values(parakeetFiles(h.paths.models)))
+    if (f !== dir) await writeFile(f, '')
+  h.store.putAsset(film({ hasAudio: true }))
+  h.queue.enqueue('proxy', { assetId: 'film' }, { assetId: 'film' })
+  const p = newReel()
+  await make(p.id, [{ assetId: 'film' }])
+  await vi.waitFor(() => expect(heard).toEqual([['pending', { assetId: 'film' }]]))
+  lighten()
+  await until(p.id, 'ready')
+  expect(heard).toHaveLength(1)
+})
+
 it('a video whose cuts and best moments cannot be found still becomes a reel, as long as asked', async () => {
   await host({
     definitions: [
@@ -444,25 +488,8 @@ it('an edit of another kind stops the prints nobody needs', async () => {
   }
 })
 
-it('photos become prints while one is being cut out, not after it', async () => {
-  vi.mocked(piecesOf).mockClear()
-  let cut = () => {}
-  await host({
-    definitions: [
-      {
-        kind: 'matte',
-        resource: 'ai',
-        defaultPriority: 0,
-        handler: (ctx) =>
-          new Promise<void>((r) => {
-            cut = r
-            ctx.signal.addEventListener('abort', () => r())
-          }),
-      },
-    ],
-  })
-  await cutOut()
-  const ids = ['a', 'b', 'c']
+/** Photos that were looked at already, each with somebody clear enough to cut out. */
+const seenPhotos = (ids = ['a', 'b', 'c']): string[] => {
   for (const id of ids) {
     const photo: Asset = {
       ...song,
@@ -488,6 +515,28 @@ it('photos become prints while one is being cut out, not after it', async () => 
     }
     h.store.putAsset(photo)
   }
+  return ids
+}
+
+it('photos become prints while one is being cut out, not after it', async () => {
+  vi.mocked(piecesOf).mockClear()
+  let cut = () => {}
+  await host({
+    definitions: [
+      {
+        kind: 'matte',
+        resource: 'ai',
+        defaultPriority: 0,
+        handler: (ctx) =>
+          new Promise<void>((r) => {
+            cut = r
+            ctx.signal.addEventListener('abort', () => r())
+          }),
+      },
+    ],
+  })
+  await cutOut()
+  const ids = seenPhotos()
   const p = newReel()
   await make(
     p.id,
@@ -499,6 +548,248 @@ it('photos become prints while one is being cut out, not after it', async () => 
   )
   expect(h.reels!.status(p.id)?.message).toBe('Looking at your clips')
   cut()
+})
+
+/** A job that goes on until it is told to end. */
+const heldJob = (kind: JobDefinition['kind'], resource: JobDefinition['resource']) => {
+  const ends: (() => void)[] = []
+  const definition: JobDefinition = {
+    kind,
+    resource,
+    defaultPriority: 0,
+    handler: (ctx) =>
+      new Promise<void>((r) => {
+        ends.push(r)
+        ctx.signal.addEventListener('abort', () => r())
+      }),
+  }
+  return { definition, end: () => ends.splice(0).forEach((e) => e()) }
+}
+
+const cutting = () =>
+  h.store.listJobs({ active: true }).flatMap((j) => (j.kind === 'matte' ? (j.assetId ?? []) : []))
+/** One is made after the other. */
+const endCuts = async (matte: ReturnType<typeof heldJob>) => {
+  while (cutting().length) {
+    matte.end()
+    await new Promise((r) => setTimeout(r, 20))
+  }
+}
+
+it('is ready while a cut-out it does not use is still being made', async () => {
+  const matte = heldJob('matte', 'ai')
+  await host({ definitions: [matte.definition], maker: { waits: { cutOuts: 20 } } })
+  await cutOut()
+  const p = newReel()
+  await make(
+    p.id,
+    seenPhotos().map((assetId) => ({ assetId })),
+  )
+  await until(p.id, 'ready')
+  expect(cutting().length).toBeGreaterThan(0)
+  matte.end()
+})
+
+const known: Asset['read'] = {
+  v: READ_VERSION,
+  seen: true,
+  palette: [{ hex: '#3366aa', share: 0.7 }],
+  warmth: 0,
+  contrast: 0.5,
+  brightness: 0.5,
+  colour: 0.5,
+  light: 'day',
+  shot: 'medium',
+  motion: 0.3,
+  moods: { playful: 0.6 },
+  subjects: ['people'],
+  occasions: {},
+  stages: {},
+  quality: 0.5,
+  subject: { x: 0.2, y: 0.1, w: 0.5, h: 0.8 },
+}
+const isCut = (id: string): void => {
+  h.store.putAsset({
+    ...h.store.getAsset(id)!,
+    matte: { status: 'ready', model: 'birefnet', version: 1 },
+  })
+}
+
+/** Two photos are cut out, the clearest is not: which jobs began, and what the reel did then. */
+const withTwoCut = async (options: object): Promise<string[]> => {
+  const begun: string[] = []
+  const noted = (
+    kind: JobDefinition['kind'],
+    priority: number,
+    handler: JobDefinition['handler'],
+  ): JobDefinition => ({
+    kind,
+    resource: 'ai',
+    defaultPriority: priority,
+    handler: (ctx) => {
+      begun.push(`${kind}: ${h.reels!.status(p.id)?.message}`)
+      return handler(ctx)
+    },
+  })
+  await host({
+    definitions: [
+      noted('highlights', 35, async (ctx) => {
+        await new Promise((r) => setTimeout(r, 600))
+        return highlights.handler(ctx)
+      }),
+      noted('matte', 40, (ctx) => Promise.resolve(isCut(ctx.job.assetId!))),
+    ],
+  })
+  await cutOut()
+  const p = newReel()
+  const ids = seenPhotos()
+  for (const id of ids.slice(0, 2)) isCut(id)
+  const last = h.store.getAsset(ids[2]!)!
+  h.store.putAsset({ ...last, subject: { ...last.subject!, confidence: 0.99 } })
+  h.store.putAsset(film({ proxy: 'ready', scenes: [] }))
+  await make(
+    p.id,
+    [...ids, 'film'].map((assetId) => ({ assetId })),
+    options,
+  )
+  await until(p.id, 'ready')
+  await vi.waitFor(() => expect(begun.length).toBeGreaterThan(1), 5_000)
+  return begun
+}
+
+it('with two cut out it waits for no other, and looks for the best moments first', async () => {
+  const [first, second] = await withTwoCut({})
+  expect(first).toMatch(/^highlights: /)
+  expect(second).toMatch(/^matte: /)
+  expect(second).not.toContain('Looking at your clips')
+})
+
+it('a handmade reel does not make do with two: the clearest is cut out before the edit', async () => {
+  const begun = await withTwoCut({ words: 'a handmade collage' })
+  expect(begun[0]).toBe('matte: Looking at your clips')
+})
+
+it('a handmade reel with a video gives its cut-outs all their time, from when they are asked for', async () => {
+  const matte = heldJob('matte', 'ai')
+  await host({ definitions: [highlights, matte.definition], maker: { waits: { paper: 3_000 } } })
+  await cutOut()
+  const p = newReel()
+  // Two of the three are there: the edit itself asks for the last one.
+  const ids = seenPhotos()
+  // Only what was read shows whether a reel can be made by hand.
+  for (const id of ids) h.store.putAsset({ ...h.store.getAsset(id)!, read: known })
+  for (const id of ids.slice(0, 2)) isCut(id)
+  h.store.putAsset(film({ proxy: 'ready', scenes: [], read: known }))
+  let [asked, done] = [0, 0]
+  h.bus.subscribe((e) => {
+    if (e.type === 'job' && e.job.kind === 'matte') asked ||= Date.now()
+    if (e.type === 'reel' && e.reel.message === 'Finishing') done ||= Date.now()
+  })
+  await make(
+    p.id,
+    [...ids, 'film'].map((assetId) => ({ assetId })),
+    { vibe: 'natural', words: 'a handmade collage' },
+  )
+  await until(p.id, 'ready')
+  expect(asked).toBeGreaterThan(0)
+  expect(done - asked).toBeGreaterThanOrEqual(2_900)
+})
+
+it('a handmade reel nobody asked for has as many cut-outs as if the clearest had been made first', async () => {
+  const matte: JobDefinition = {
+    kind: 'matte',
+    resource: 'ai',
+    defaultPriority: 0,
+    handler: async (ctx) => {
+      await new Promise((r) => setTimeout(r, 3_000))
+      if (!ctx.signal.aborted) isCut(ctx.job.assetId!)
+    },
+  }
+  await host({ definitions: [matte] })
+  await cutOut()
+  // The number of a reel decides between looks that suit it equally: here for the handmade one.
+  const p = { ...createProject({ name: 'Reel' }), id: 'reel-2525' }
+  h.store.saveProject(p, 0)
+  const ids = seenPhotos(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'])
+  for (const id of ids) {
+    const { subject, ...photo } = h.store.getAsset(id)!
+    const confidence = id === 'd' || id === 'e' ? 0.99 : 0.95
+    // The opening one cannot be cut out: two others are enough to begin.
+    const cuts = id !== 'a' && { subject: { ...subject!, confidence } }
+    h.store.putAsset({ ...photo, ...cuts, read: known })
+  }
+  isCut('b')
+  isCut('c')
+  const done: number[] = []
+  const said = new Set<string>()
+  h.bus.subscribe((e) => {
+    if (e.type !== 'reel') return
+    said.add(e.reel.message ?? '')
+    if (e.reel.message === 'Finishing')
+      done.push(ids.filter((id) => h.store.getAsset(id)!.matte?.status === 'ready').length)
+  })
+  await make(
+    p.id,
+    ids.map((assetId) => ({ assetId })),
+  )
+  await vi.waitFor(() => expect(state(p.id)).toBe('ready'), 40_000)
+  expect([...said]).toContain('Cutting out your photos')
+  // Six of 3 s each: more than the 15 s there are for the last ones.
+  expect(done[0]).toBe(8)
+}, 60_000)
+
+it('made again, it begins only when the cut-outs of the version before are done', async () => {
+  const matte = heldJob('matte', 'ai')
+  const waits = { cutOuts: 20 }
+  await host({ definitions: [matte.definition], maker: { waits } })
+  await cutOut()
+  const p = newReel()
+  const clips = seenPhotos().map((assetId) => ({ assetId }))
+  await make(p.id, clips)
+  await until(p.id, 'ready')
+  const late = cutting()
+  expect(late.length).toBeGreaterThan(0)
+  waits.cutOuts = 30_000
+  await make(p.id, clips)
+  await new Promise((r) => setTimeout(r, 1500))
+  expect(h.reels!.status(p.id)).toMatchObject({
+    state: 'working',
+    message: 'Looking at your clips',
+  })
+  for (const id of late) isCut(id)
+  await endCuts(matte)
+  await until(p.id, 'ready')
+})
+
+it('is not ready before a cut-out that is seen in it', async () => {
+  const [matte, denoise] = [heldJob('matte', 'ai'), heldJob('denoise', 'cpu')]
+  await host({
+    definitions: [matte.definition, denoise.definition],
+    maker: { waits: { cutOuts: 20 } },
+  })
+  await cutOut()
+  const p = newReel()
+  const ids = seenPhotos()
+  h.queue.enqueue('denoise', { assetId: 'a' }, { assetId: 'a' })
+  await make(
+    p.id,
+    ids.map((assetId) => ({ assetId })),
+  )
+  await vi.waitFor(() => expect(h.reels!.status(p.id)?.message).toBe('Finishing'), 20_000)
+  const now = h.store.getProject(p.id)!
+  const cut = cutting()[0]
+  const clip = mainTrack(now).clips.find((c) => 'assetId' in c && c.assetId === cut)!
+  Object.assign(clip, { background: { mode: 'remove' } })
+  h.store.saveProject(now, now.revision)
+  denoise.end()
+  await vi.waitFor(
+    () => expect(h.store.listJobs({ active: true }).some((j) => j.kind === 'denoise')).toBe(false),
+    5_000,
+  )
+  await new Promise((r) => setTimeout(r, 1500))
+  expect(state(p.id)).toBe('working')
+  await endCuts(matte)
+  await until(p.id, 'ready')
 })
 
 it('a cut-out that waited for its model is not remembered as a slow one', async () => {

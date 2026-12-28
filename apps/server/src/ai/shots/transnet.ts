@@ -196,6 +196,8 @@ export interface ShotDetectOptions {
   model: string
   /** Source frame rate (sets the analysis rate). */
   fps?: number
+  /** Length of the video. A short one does not wait for the GPU (see `SHORT_SECONDS`). */
+  seconds?: number
   threshold?: number
   /**
    * `dml` runs the network on the iGPU (≈8× faster than this CPU) under a *shared* GPU lease:
@@ -227,10 +229,18 @@ export interface ShotDetection {
   provider: ExecutionProvider
 }
 
+/**
+ * Up to here the processor is done sooner than a GPU that something else has to itself: cutting
+ * out three photos kept the shots of a 7 s clip waiting for a minute and a half.
+ */
+export const SHORT_SECONDS = 30
+
 /** Decode → TransNetV2 → shot starts. */
 export const detectShots = async (o: ShotDetectOptions): Promise<ShotDetection> => {
   const provider = o.provider ?? defaultShotProvider()
   if (provider !== 'dml') return runShots(o, provider)
+  const short = o.seconds !== undefined && o.seconds <= SHORT_SECONDS
+  if (short && (o.gpu ?? gpuLock).contended) return runShots(o, 'cpu')
   return (o.gpu ?? gpuLock).shared(async () => {
     try {
       return await isolatedShots(o)

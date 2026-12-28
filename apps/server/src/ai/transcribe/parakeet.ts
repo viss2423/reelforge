@@ -75,16 +75,21 @@ export interface ParakeetModel {
   vocab: string
 }
 
-/** The installed model, or undefined. */
-export const findParakeet = (modelsDir: string): ParakeetModel | undefined => {
+/** Where the model lies once it is installed. */
+export const parakeetFiles = (modelsDir: string): ParakeetModel => {
   const dir = path.join(modelsDir, 'asr', PARAKEET_DIR)
-  const m: ParakeetModel = {
+  return {
     dir,
     preprocessor: path.join(dir, 'nemo128.onnx'),
     encoder: path.join(dir, 'encoder-model.int8.onnx'),
     decoder: path.join(dir, 'decoder_joint-model.int8.onnx'),
     vocab: path.join(dir, 'vocab.txt'),
   }
+}
+
+/** The installed model, or undefined. */
+export const findParakeet = (modelsDir: string): ParakeetModel | undefined => {
+  const m = parakeetFiles(modelsDir)
   return [m.preprocessor, m.encoder, m.decoder, m.vocab].every((f) => existsSync(f)) ? m : undefined
 }
 
