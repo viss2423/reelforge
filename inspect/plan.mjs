@@ -183,11 +183,22 @@ const half = [
   c('daylight-30', 8, 30, ['wedding', 'pets'], { words: 'sunset', people: true }),
   c('pulse-30', 8, 30, ['wedding', 'beach'], { words: 'rhythm', people: true }),
 ]
+/** People at the sides of their photos: who is cut off, before and after. */
+const SIDES = ["038f0672c942894e", "04cf81f7483d5c72", "09c4a0850381c2bc", "4ed3059b1fb35995", "0793f813de326890", "7e38a4ff5959f515", "249e598921ba7ec3", "0febb73bc4cda56e", "4f7930bdc1214e9e", "16315ea0ef47c830", "149b9d99173a9862", "02b85aaf5e24630e", "15fab63c26dd0012", "7a91971d77e05b20"]
+const sides = [
+  ['pulse', 'rhythm'],
+  ['daylight', 'sunset'],
+  ['closer', 'details'],
+  ['chapters', 'the story of our day'],
+].flatMap(([id, words]) => [
+  c(`${id}-8`, 8, 30, [], { ids: SIDES.slice(0, 8), words }),
+  c(`${id}-14`, 14, 10, [], { ids: SIDES, words }),
+])
 const ROUNDS = {
   try: [
-    { id: 'after', ref: '7f8f873994d46f068788029ecc418fe726b46cad', shards: 4, cases: half },
+    { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides },
   ],
-last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
+  last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
   ],
