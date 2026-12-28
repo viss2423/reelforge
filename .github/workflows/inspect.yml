@@ -2,12 +2,12 @@
 name: Inspect reels
 on:
   push:
-    branches: [work/piles-tools]
+    branches: [work/mix-tools]
 concurrency:
   group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
 env:
-  ROUND: piles
+  ROUND: mix
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:
@@ -124,16 +124,16 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 1
       matrix:
         part: [0, 1]
     steps:
       - uses: actions/checkout@v5
         with: { path: tool }
       - uses: actions/checkout@v5
-        with: { path: app, ref: work/piles-light, fetch-depth: 0 }
+        with: { path: app, ref: work/looks-together, fetch-depth: 0 }
       - uses: actions/checkout@v5
-        with: { path: old, ref: e9c178c07ebb60e07c645c48b73f9dd0a50a636d }
+        with: { path: old, ref: work/looks-together }
       - uses: pnpm/action-setup@v4
         with: { package_json_file: app/package.json }
       - uses: actions/setup-node@v5

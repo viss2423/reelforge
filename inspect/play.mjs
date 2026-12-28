@@ -36,14 +36,14 @@ const plan = (which, c, assets, audio) => {
     assets,
   )
   const style = 'aesthetic'
-  const all = k.makeConcepts(parts.reel, { target, style, seed: 1, paper: { torn: 0, cut: 0 } })
+  // The heaviest mix: one that has the look wanted.
+  const has = (x) => !c.want || which === 'old' || (made(x)?.creative.signature?.mix ?? []).some((p) => p.look === c.want)
   const id = (which === 'old' && c.oldIdea) || c.idea
-  const concept = all.find((x) => x.id === id)
-  if (!concept) throw new Error(`${c.name}: no ${id}, only ${all.map((x) => x.id)}`)
   const beats = Array.from({ length: 200 }, (_, i) => i * 500_000)
   const energy = beats.map((_, i) => (i % 32 < 12 ? 0.35 : i % 32 < 16 ? 0.55 : 0.9))
-  const text = c.title ?? k.titleOf(parts.reel, concept.shots.map((s) => s.assetId), 'whole')
-  const made = k.applyConcept(
+  const made = (concept) => {
+    const text = c.title ?? k.titleOf(parts.reel, concept.shots.map((s) => s.assetId), 'whole')
+    return k.applyConcept(
     {
       moments: parts.moments,
       music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
@@ -53,10 +53,18 @@ const plan = (which, c, assets, audio) => {
     concept,
     parts.reel,
     parts.assets,
-  )
+    )
+  }
+  let done
+  for (let seed = 1; seed < 40 && !done; seed++) {
+    const x = k.makeConcepts(parts.reel, { target, style, seed, paper: { torn: 0, cut: 0 } }).find((y) => y.id === id)
+    if (x && has(x)) done = made(x)
+  }
+  if (!done) throw new Error(`${c.name}: no ${id}`)
+  console.log(which, id, JSON.stringify(done.creative.signature))
   const p = k.createProject({ name: c.name })
-  const moments = made.moments.map((m) => ({ ...m, assetId: parts.assetOf(m.assetId) }))
-  k.assembleAutoEdit(p, { ...made, moments }, assets)
+  const moments = done.moments.map((m) => ({ ...m, assetId: parts.assetOf(m.assetId) }))
+  k.assembleAutoEdit(p, { ...done, moments }, assets)
   k.meetGoal(p, { seconds: c.target, atMost: false }, assets)
   p.tracks.push(...audio)
   return p

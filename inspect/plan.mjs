@@ -207,7 +207,22 @@ const piled = [
   c(`${id}-40-15`, 40, 15, S.toReversed(), { words }),
 ])
 const MAIN = 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d'
+/** Several looks in one reel, and the same photos the way main makes them. */
+const mixed = [
+  c('eight-10', 8, 10, ['pets', 'food'], { shape: 'mixed' }),
+  c('fourteen-15', 14, 15, ['wedding', 'beach'], { people: true }),
+  c('twenty-30', 20, 30, ['hike', 'beach']),
+  c('both-15', 8, 15, ['pets', 'beach'], { videos: V.slice(0, 2) }),
+  c('thirty-60', 31, 60, ['beach', 'food', 'hike']),
+  c('ten-10', 10, 10, ['night', 'wedding']),
+  c('fourteen-15-b', 14, 15, ['food', 'night'], { from: 3 }),
+  c('twenty-30-b', 20, 30, ['wedding', 'food', 'pets'], { shape: 'mixed' }),
+]
 const ROUNDS = {
+  mix: [
+    { id: 'mixed', ref: 'work/looks-together', shards: 2, cases: mixed.map((x) => ({ ...x, words: 'several looks in one reel' })) },
+    { id: 'single', ref: 'main', shards: 1, cases: mixed },
+  ],
   piles: [
     { id: 'before', ref: MAIN, shards: 1, cases: piled },
     { id: 'after', ref: 'work/piles-light', shards: 1, cases: piled },
@@ -238,8 +253,8 @@ const plans = ROUNDS[process.env.ROUND] ??
 fs.mkdirSync('cases', { recursive: true })
 /** Played and saved in turns, the version before and the one after on one machine. */
 const PLAY = {
-  0: [c('p-closer-14-10', 14, 10, ['wedding', 'beach'], { idea: 'closer' })],
-  1: [c('p-closer-40-10', 40, 10, S, { idea: 'closer' })],
+  0: [c('p-14-15', 14, 15, ['wedding', 'beach'], { idea: 'mix', oldIdea: 'closer', want: 'wall' })],
+  1: [c('p-20-30', 20, 30, ['hike', 'beach'], { idea: 'mix', oldIdea: 'pulse', want: 'wall' })],
 }
 for (const [k, cases] of Object.entries(PLAY))
   fs.writeFileSync(`cases/play-${k}.json`, JSON.stringify({ cases }, null, 1))
