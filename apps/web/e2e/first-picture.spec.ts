@@ -127,6 +127,9 @@ test('the first Play opens the sound in the tap and in step, and so do the next 
     "Playwright's WebKit for Windows has no Web Audio",
   )
   await expect.poll(async () => (await stats(page))?.frameExact).toBe(true)
+  // The sound is ready before anybody asks for it, and only once: it waits for the tap.
+  const decoded = () => page.evaluate(() => (globalThis as Probed).rfAudio.decoded)
+  await expect.poll(async () => (await decoded()).length).toBe(1)
   // Looking around the reel needs no audio device.
   await page.getByTestId('editor').click({ position: { x: 5, y: 5 }, force: true })
   expect(await page.evaluate(() => (globalThis as Probed).rfAudio.made)).toEqual([])

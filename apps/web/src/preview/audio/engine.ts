@@ -92,12 +92,15 @@ export class AudioEngine {
   #unlockCleanup: (() => void) | undefined
   #overlay: { buffer: AudioBuffer; gain: GainNode | undefined } | undefined
   #overlaySrc: AudioBufferSourceNode | undefined
+  /** Sound around this time was asked for before its file was known: asked again then. */
+  #ahead: number | undefined
 
   constructor(opts: AudioEngineOptions) {
     this.#opts = opts
     this.#segments = new AudioSegments(() => this.#decodeCtx(), opts.files, opts.cacheBytes)
     this.#segments.onReady = () => {
       if (this.#playing && this.#anchor) this.schedule(this.#nowTimeline())
+      else if (this.#ahead !== undefined) this.prefetch(this.#ahead)
     }
   }
 
@@ -352,11 +355,13 @@ export class AudioEngine {
   /** Called when the engine needs to anchor running playback to the latest playhead. */
   onUnlock: (() => void) | undefined
 
-  /** Replace the mix (project changed). Running playback is rescheduled seamlessly. */
-  /** The same voices again (news of a photo, say) do not interrupt what is playing. */
-  setVoices(voices: Voice[]): void {
+  /**
+   * Replace the mix (project changed). Running playback is rescheduled seamlessly. The same voices
+   * again (news of a photo, say) do not interrupt what is playing. Answers whether they are new.
+   */
+  setVoices(voices: Voice[]): boolean {
     const key = JSON.stringify(voices.map((v) => [this.#opts.urlOf(v.assetId), v]))
-    if (key === this.#voicesKey) return
+    if (key === this.#voicesKey) return false
     this.#voicesKey = key
     this.#voices = voices
     this.#duck = duckIntervals(voices)
@@ -373,13 +378,16 @@ export class AudioEngine {
       this.schedule(t)
       this.#startOverlay(this.#anchor)
     }
+    return true
   }
 
   /** Warm the cache for audio around timeline time t (seek / idle). */
   prefetch(t: number): void {
+    this.#ahead = undefined
     for (const v of this.#voices) {
       if (t < v.start - LOOKAHEAD_US || t >= v.end) continue
       const p = this.#pieceAt(v, t)
+      if (p === 'probing') this.#ahead = t
       if (!p || p === 'probing') continue
       this.#segments.get(p.url, p.seg, v.reverse)
       // The host needs a second or two to cut a piece: the next one is asked for right away.

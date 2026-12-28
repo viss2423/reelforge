@@ -164,6 +164,37 @@ it('waits for the piece of a song it needs, and says when it does not come', asy
   expect([cut.lost(0), cut.loading(0), cut.songMissing(0)]).toEqual([true, false, true])
   cut.destroy()
 })
+it('has the song of a reel that stands still decoded before Play, once', async () => {
+  let known!: (r: Response) => void
+  const asked = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+    () => new Promise((resolve) => (known = resolve)),
+  )
+  vi.stubGlobal('fetch', asked)
+  const decoded = { duration: 30, length: 1, sampleRate: 1, numberOfChannels: 1 }
+  const decode = vi.fn<() => Promise<object>>(async () => decoded)
+  vi.stubGlobal('OfflineAudioContext', function () {
+    const piece = { ...decoded, copyToChannel() {} }
+    return { decodeAudioData: decode, createBuffer: () => piece }
+  })
+  Object.assign(decoded, { getChannelData: () => new Float32Array(1) })
+  const { audio, made } = harness({ urlOf: () => 'song.mp3', cacheBytes: 1 << 20 })
+  audio.setVoices([
+    {
+      clipId: 'c', assetId: 'song', trackId: 't', start: 0, end: 5_000_000, in: 0, speed: 1,
+      reverse: false, volume: 1, fadeIn: 0, fadeOut: 0, duck: false, dialogue: false,
+      preservePitch: false, music: true,
+    },
+  ]) // prettier-ignore
+  // Asked for as the picture is there: what kind of file it is, is not known yet.
+  audio.prefetch(0)
+  asked.mockImplementation(async () => new Response(new Uint8Array(8)))
+  known(new Response(new Uint8Array(8)))
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(decode).toHaveBeenCalledOnce()
+  expect(audio.songMissing(0)).toBe(false)
+  expect(made).not.toHaveBeenCalled()
+  audio.destroy()
+})
 it('returns a context to sleep when the tap that opened it never led to Play', async () => {
   const { ctx, audio, ready } = harness()
   audio.idle()
