@@ -150,7 +150,6 @@ export interface MakerDeps {
     all?: number
     clips?: number
     song?: number
-    moments?: number
     paper?: number
   }
 }
@@ -1451,9 +1450,7 @@ export class ReelMaker {
         signal.addEventListener('abort', () => paper?.abort(), { once: true })
         // Every edit waits for its best moments, few for cut-outs: one begun first held them up.
         const run = this.#get(id)
-        const until =
-          Date.now() +
-          (run && this.#videos(run).length ? (this.#d.waits?.moments ?? MOMENTS_MS) : 0)
+        const until = Date.now() + (run && this.#videos(run).length ? MOMENTS_MS : 0)
         const asked = () =>
           store
             .listJobs({ active: true })

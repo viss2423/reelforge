@@ -669,51 +669,31 @@ it('a handmade reel does not make do with two: the clearest is cut out before th
   expect(begun[0]).toBe('matte: Looking at your clips')
 })
 
-it('a handmade reel with a video has as many cut-outs as when they went before the search', async () => {
-  /** How many are there when it is ready. `moments`: how long they let the search go first. */
-  const cuts = async (moments: number): Promise<number> => {
-    const takes = (
-      kind: JobDefinition['kind'],
-      priority: number,
-      ms: number,
-      then: JobDefinition['handler'],
-    ): JobDefinition => ({
-      kind,
-      resource: 'ai',
-      defaultPriority: priority,
-      handler: async (ctx) => {
-        await new Promise((r) => setTimeout(r, ms))
-        return then(ctx)
-      },
-    })
-    await host({
-      definitions: [
-        takes('highlights', 35, 2_000, highlights.handler),
-        takes('matte', 40, 1_000, (ctx) => Promise.resolve(isCut(ctx.job.assetId!))),
-      ],
-      // Time for the search and for four cut-outs and a half.
-      maker: { waits: { cutOuts: 0, moments, paper: 6_500 } },
-    })
-    await cutOut()
-    const p = newReel()
-    const ids = seenPhotos(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'i'])
-    // Only what was read shows whether a reel can be made by hand.
-    for (const id of ids) h.store.putAsset({ ...h.store.getAsset(id)!, read: known })
-    h.store.putAsset(film({ proxy: 'ready', scenes: [], read: known }))
-    await make(
-      p.id,
-      [...ids, 'film'].map((assetId) => ({ assetId })),
-      { words: 'a handmade collage' },
-    )
-    await until(p.id, 'ready')
-    return ids.filter((id) => h.store.getAsset(id)?.matte?.status === 'ready').length
-  }
-  const before = await cuts(0)
-  await h.cleanup()
-  expect(before).toBeGreaterThan(2)
-  expect(before).toBeLessThan(8)
-  expect(await cuts(2_000)).toBeGreaterThanOrEqual(before)
-}, 60_000)
+it('a handmade reel with a video gives its cut-outs all their time, from when they are asked for', async () => {
+  const matte = heldJob('matte', 'ai')
+  await host({ definitions: [highlights, matte.definition], maker: { waits: { paper: 3_000 } } })
+  await cutOut()
+  const p = newReel()
+  // Two of the three are there: the edit itself asks for the last one.
+  const ids = seenPhotos()
+  // Only what was read shows whether a reel can be made by hand.
+  for (const id of ids) h.store.putAsset({ ...h.store.getAsset(id)!, read: known })
+  for (const id of ids.slice(0, 2)) isCut(id)
+  h.store.putAsset(film({ proxy: 'ready', scenes: [], read: known }))
+  let [asked, done] = [0, 0]
+  h.bus.subscribe((e) => {
+    if (e.type === 'job' && e.job.kind === 'matte') asked ||= Date.now()
+    if (e.type === 'reel' && e.reel.message === 'Finishing') done ||= Date.now()
+  })
+  await make(
+    p.id,
+    [...ids, 'film'].map((assetId) => ({ assetId })),
+    { vibe: 'natural', words: 'a handmade collage' },
+  )
+  await until(p.id, 'ready')
+  expect(asked).toBeGreaterThan(0)
+  expect(done - asked).toBeGreaterThanOrEqual(2_900)
+})
 
 it('made again, it begins only when the cut-outs of the version before are done', async () => {
   const matte = heldJob('matte', 'ai')
