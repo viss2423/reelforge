@@ -42,10 +42,19 @@ const CLOSE = 1.04
 /** So many points of the way are written down: between them it goes evenly. */
 const STEPS = 7
 
-export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
-  const { shots } = st
+/**
+ * Lays it over the reel, or over some shots in a row of it: it opens on the first of them alone
+ * and ends on the last one alone, so anything can come before and after. `turn` counts in `shots`.
+ */
+export function zoom(
+  st: Stage,
+  turn: number | undefined,
+  seed = 0,
+  shots: readonly Shot[] = st.shots,
+): void {
   const { assets } = st.run
   const n = shots.length
+  if (!n) return
   const rng = seededRng(seed + 1)
   /** It can have all of the canvas and still show whoever it is of. */
   const fits = (s: Shot): boolean =>
@@ -57,7 +66,7 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
   const out = (i: number): boolean => held === undefined || i <= held
   const alone = (i: number): boolean => (i === held || i === n - 1) && fits(shots[i]!)
 
-  const mean = last.e.end / n
+  const mean = (last.e.end - shots[0]!.e.start) / n
 
   let to = rng.next() < 0.5 ? 1 : -1
   const spots = new Map<string, Lying>()
@@ -217,7 +226,7 @@ export function zoom(st: Stage, turn: number | undefined, seed = 0): void {
     // The next one lies under this one, or on it: not where one is to be looked at alone.
     if (!alone(i)) walk(1, 2)
     // The last one lies on the first: the end leads back to the beginning.
-    if (i === n - 1 && !alone(i) && out(i) && !shots[0]!.moving) {
+    if (i === st.shots.length - 1 && !alone(i) && out(i) && !shots[0]!.moving) {
       const w = Math.max(W * 1.5, (H * 1.1) / shapeOf(shots[0]!))
       seen.push({ j: 0, at: { x: 0, y: 0, w }, rank: -1 })
     }

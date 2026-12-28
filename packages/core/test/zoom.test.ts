@@ -20,9 +20,14 @@ import {
   type MediaClip,
   type Project,
 } from '../src/index.ts'
+import { Stage } from '../src/reel/signatures.ts'
+import { zoom } from '../src/reel/zoom.ts'
 import { asset } from './helpers.ts'
 
 const SEC = 1_000_000
+/** Prints of nothing in common, so that none is taken for another. */
+const print = (i: number): string =>
+  btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === i ? 100 : 3))))
 const [W, H] = [1080, 1920]
 type Shape = 'upright' | 'wide' | 'mixed'
 const photo = (i: number, shape: Shape): Asset => {
@@ -278,6 +283,40 @@ it('puts a strong one between two weak ones', () => {
     const at = shots.flatMap((e, i) => (pale.includes(e.clip.assetId) ? [i] : []))
     for (const i of at) expect(at).not.toContain(i + 1)
   }
+})
+
+describe('Over some shots in a row, with other looks before and after', () => {
+  it.each([
+    [0, 5],
+    [4, 9],
+    [9, 14],
+  ])('from %d to %d: only there, from one photo alone to one alone', (a, b) => {
+    const { p, assets } = make(14, 15, 'upright')
+    p.tracks = p.tracks.filter((t) => t.kind !== 'overlay')
+    const beats = Array.from({ length: 60 }, (_, i) => i * 0.5 * SEC)
+    const st = new Stage(p, { assets, beats, beat: 0.5 * SEC, origin: { by: 'autoedit' } }, false)
+    const part = st.shots.slice(a, b)
+    zoom(st, undefined, 1, part)
+    const [from, to] = [part[0]!.e.start, part.at(-1)!.e.end]
+    const all = layers(p)
+    expect(all.length).toBeGreaterThan(b - a)
+    expect(all.every((c) => c.start >= from && c.start + c.duration <= to)).toBe(true)
+    const own = new Set(part.map((s) => s.clip.assetId))
+    expect(all.every((c) => own.has(c.assetId))).toBe(true)
+    for (const [t, s] of [
+      [from, part[0]!],
+      [to - 1000, part.at(-1)!],
+    ] as const) {
+      const top = at(p, t).findLast((c) => {
+        const q = box(c, assets, t)
+        return q.x1 > 0 && q.x0 < W && q.y1 > 0 && q.y0 < H
+      })
+      expect(top?.assetId ?? s.clip.assetId).toBe(s.clip.assetId)
+      if (!top) continue
+      const q = box(top, assets, t)
+      expect(Math.max(q.x0, q.y0, W - q.x1, H - q.y1)).toBeLessThan(1)
+    }
+  })
 })
 
 describe('Where it is offered', () => {
