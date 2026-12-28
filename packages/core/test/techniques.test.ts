@@ -228,7 +228,15 @@ describe('techniques', () => {
     const pair = (): Partial<Asset> => ({
       width: 1024,
       height: 768,
-      subject: { ...photos(1)[0]!.subject!, x: 0.1, y: 0.39, w: 0.477, h: 0.29, fx: 0.336 },
+      subject: {
+        ...photos(1)[0]!.subject!,
+        x: 0.1,
+        y: 0.389,
+        w: 0.477,
+        h: 0.291,
+        fx: 0.336,
+        fy: 0.507,
+      },
     })
     const o = { slots: [4, 4, 4, 4, 4] }
     expect(withOnly('depth', photos(5), 10, o).used).toEqual(['depth'])
