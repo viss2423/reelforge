@@ -194,7 +194,32 @@ const sides = [
   c(`${id}-8`, 8, 30, [], { ids: SIDES.slice(0, 8), words }),
   c(`${id}-14`, 14, 10, [], { ids: SIDES, words }),
 ])
+const ZOOM = { words: 'infinite zoom' }
+const zoomed = [
+  c('z5-5', 5, 5, ['pets', 'beach'], ZOOM),
+  c('z14-15', 14, 15, ['wedding', 'beach'], { ...ZOOM, people: true }),
+  c('z40-30', 40, 30, ['beach', 'food', 'night', 'pets'], ZOOM),
+  c('z8v2-15', 8, 15, ['hike', 'beach'], { ...ZOOM, videos: V.slice(0, 2) }),
+  c('z5-15', 5, 15, ['food', 'hike'], { ...ZOOM, shape: 'up' }),
+  c('z14-5', 14, 5, ['beach', 'night'], ZOOM),
+  c('z8-30', 8, 30, ['hike', 'wedding'], { ...ZOOM, shape: 'mixed' }),
+  c('z21-10', 21, 10, ['night', 'pets', 'food'], ZOOM),
+]
+/** Saving time: the new look and the usual ones, the same photos, on one machine, in turns. */
+const HD = { resolution: '1080p', fps: 60, large: true }
+const LOOKED = { zoom: 'infinite zoom', pulse: 'rhythm', closer: 'details', colours: 'colours' }
+const timed = [1, 2].flatMap((k) =>
+  Object.entries(LOOKED).flatMap(([id, words]) => [
+    c(`t14-${id}-${k}`, 14, 15, ['wedding', 'beach'], { ...HD, ...(words ? { words } : {}) }),
+    c(`t8v2-${id}-${k}`, 8, 15, ['hike', 'beach'], { ...HD, videos: V.slice(0, 2), ...(words ? { words } : {}) }),
+  ]),
+)
+const REF = process.env.APP_REF || 'work/zoom-live'
 const ROUNDS = {
+  zoom: [
+    { id: 'look', ref: REF, shards: 2, cases: zoomed },
+    { id: 'time', ref: REF, shards: 2, cases: timed },
+  ],
   try: [
     { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides },
   ],

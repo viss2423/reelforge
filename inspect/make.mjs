@@ -231,7 +231,7 @@ const main = async () => {
     await pair()
     for (const c of cases) {
       const photos = pick(c)
-      const files = photos.map((p) => [path.join(photosDir, p.id + '.jpg'), 'image/jpeg'])
+      const files = photos.map((p) => [path.join(photosDir, c.large ? 'large' : '.', p.id + '.jpg'), 'image/jpeg'])
       for (const [i, v] of (c.videos ?? []).entries())
         files.splice(Math.min(files.length, i * 3 + 1), 0, [
           path.join(photosDir, '..', 'videos', v),
