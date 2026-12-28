@@ -1095,7 +1095,7 @@ class Engine implements PreviewEngine {
       return
     }
     const fill = p.settings.backgroundBlur
-    const page = this.#pageOver(plan, frameTime)
+    const page = this.#pageOver(plan)
     if (page >= 0) {
       // Painted over in full by the first layer of the page, below.
     } else if (plan.transition && plan.mainB.clip) {
@@ -1136,7 +1136,7 @@ class Engine implements PreviewEngine {
   }
 
   /** The topmost layer that lies on a page of its own, which hides all below it; -1 without. */
-  #pageOver(plan: FramePlan, t: number): number {
+  #pageOver(plan: FramePlan): number {
     for (let i = plan.overlayCount - 1; i >= plan.overlaysBelowMain; i--) {
       const { clip, local } = plan.overlays[i]!
       if (!clip || clip.type === 'sticker' || !clip.backdrop) continue

@@ -1722,10 +1722,10 @@ export const pile = (st: Stage, shots: readonly Shot[] = st.shots): void => {
   /** Under a wide one there is another one from the start: no half-empty page. */
   const first = photos[0]
   const begun =
-    first === shots[0] && rectOf(first!, PLACES[0]).h < 1000 && photos.length > 4
+    first && photos.length > 4 && first === shots[0] && rectOf(first, PLACES[0]).h < 1000
       ? photos
           .slice(3)
-          .filter((x) => x.moment !== first!.moment)
+          .filter((x) => x.moment !== first.moment)
           .toSorted((a, b) => b.h / b.w - a.h / a.w)[0]
       : undefined
   let ground = ''
