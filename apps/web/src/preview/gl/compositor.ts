@@ -295,6 +295,16 @@ export class Compositor {
     return s
   }
 
+  /**
+   * Upload a still that will be drawn soon. True when there was something to do; one that is
+   * here already stays for as long as it is asked for.
+   */
+  prepare(image: TexImageSource): boolean {
+    if (typeof ImageBitmap === 'undefined' || !(image instanceof ImageBitmap)) return false
+    const here = this.#sources.has(image)
+    return !!this.#sourceTexture({ key: '', image, version: 0 }) && !here
+  }
+
   /** Draw one layer into `name`. */
   layer(name: TargetName, d: LayerDraw): void {
     const src = this.#sourceTexture(d)

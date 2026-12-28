@@ -1123,7 +1123,21 @@ class Engine implements PreviewEngine {
     s.drawCalls = comp.stats.draws
     s.renderWidth = w
     s.renderHeight = h
+    this.#warm(comp)
     if ((s.framesComposited & 255) === 0) comp.sweep()
+  }
+
+  /**
+   * Hands the graphics chip the next picture that is to come, one a frame. At its cut it would
+   * have to take all of them at once, and the picture stands still for as long as that lasts.
+   */
+  #warm(comp: Compositor): void {
+    if (comp.stats.uploads > 0) return
+    for (const clip of this.#needed) {
+      const src = this.#pool.get(clip)
+      const frame = src?.kind === 'image' ? src.frame(0) : null
+      if (frame && comp.prepare(frame.image)) return
+    }
   }
 
   /**
