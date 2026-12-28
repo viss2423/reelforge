@@ -120,10 +120,10 @@ class Around {
     return c
   }
 
-  /** Along a wide photo in full height: to the face of whoever it is of, or across a view. */
+  /** Along a wide photo: to the face of whoever it is of, or across a view. */
   pan(s: Shot, a: Asset, turn: number, from: Us, to: Us): MediaClip | undefined {
     const high = longHeight(a) ?? H
-    const wide = (high * a.width!) / a.height!
+    let wide = (high * a.width!) / a.height!
     const long = to - from
     // Of one who is there as a whole anyway it would only cut something off.
     if (!(canPan(a) || longHeight(a)) || (isAlive(a) && !tooWide(a)) || long < 900_000)
@@ -136,13 +136,24 @@ class Around {
     let end = at(face)
     let begin = clamp(end + (turn % 2 ? way : -way), W - wide / 2, wide / 2)
     if (f && isAlive(a)) {
-      // From the rest of them, until there is a little room before the face.
       const all = roomFor(f)
-      const left = all.x + all.w / 2 >= face
-      const edge = W / 2 + ((left ? all.x : all.x + all.w) - 0.5) * wide
-      const room = left ? 110 - edge : W - 110 - edge
-      end = clamp(W / 2 + room, W - wide / 2, wide / 2)
-      begin = clamp(at(left ? all.x + all.w : all.x), end - way, end + way)
+      // A subject can be wider than the portrait frame even when the source is quite
+      // small. Leave room to move on both sides if it can still fill most of the height.
+      const fitted = Math.max(W, (W - 100) / all.w)
+      if (fitted < wide && (fitted * a.height!) / a.width! >= 0.55 * H) {
+        wide = fitted
+        const lo = Math.max(W - wide / 2, (0.5 - all.x) * wide)
+        const hi = Math.min(wide / 2, W + (0.5 - all.x - all.w) * wide)
+        begin = turn % 2 ? lo : hi
+        end = turn % 2 ? hi : lo
+      } else {
+        // When a subject spans a panorama, travel towards the face.
+        const left = all.x + all.w / 2 >= face
+        const edge = W / 2 + ((left ? all.x : all.x + all.w) - 0.5) * wide
+        const room = left ? 110 - edge : W - 110 - edge
+        end = clamp(W / 2 + room, W - wide / 2, wide / 2)
+        begin = clamp(at(left ? all.x + all.w : all.x), end - way, end + way)
+      }
     } else if (Math.abs(begin - end) < way / 2) {
       begin = end + (turn % 2 ? -way : way)
       if (begin < W - wide / 2 || begin > wide / 2) return undefined

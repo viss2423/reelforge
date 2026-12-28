@@ -271,6 +271,7 @@ const shownOf = (some: Asset[], target: number, words?: string) => {
           )
           const page = on.some((c) => /Print of it|Part of it|Two parts/.test(c.name ?? ''))
           return {
+            pans: on.filter((c) => c.name?.endsWith('Along it')),
             page,
             long: e.end - e.start,
             filled: page ? on.reduce((sum, c) => sum + area(c), 0) : 1,
@@ -321,4 +322,20 @@ it('gives the look that is asked for by name, also when others suit the photos m
   expect(first('details')[0]!.id).toBe('closer')
   // Day to night cannot be made of one light: the chat says so.
   expect(first('sunset').map((c) => c.id)).not.toContain('daylight')
+})
+
+it('keeps a wide animal on screen throughout the pan, including the first and last frames', () => {
+  const dog = box(0.292, 0.054, 0.552, 0.756)
+  const some = [photo(1024, 683, dog, ['dog'])]
+  const shots = shownOf(some, 60 * SEC).flat()
+  const pans = shots.flatMap((s) => s.pans)
+  expect(pans.length).toBeGreaterThan(0)
+  for (const { transform } of pans) {
+    const w = 1080 * transform.scale.value
+    expect((w * 683) / 1024).toBeGreaterThan(0.55 * 1920)
+    for (const x of transform.x.keyframes) {
+      expect(x.value + (dog.x - 0.5) * w).toBeGreaterThanOrEqual(0)
+      expect(x.value + (dog.x + dog.w - 0.5) * w).toBeLessThanOrEqual(1080)
+    }
+  }
 })
