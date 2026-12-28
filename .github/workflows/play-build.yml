@@ -13,16 +13,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: base, ref: e9c178c0, args: '' }
-          - { name: trace, ref: e9c178c0, args: '--minify false' }
+          - { name: base, ref: e9c178c07ebb60e07c645c48b73f9dd0a50a636d, args: '' }
+          - { name: trace, ref: e9c178c07ebb60e07c645c48b73f9dd0a50a636d, args: '--minify false' }
           - { name: worker, ref: work/play-worker, args: '' }
           - { name: warm, ref: work/play-even, args: '' }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with: { ref: '${{ matrix.ref }}' }
       - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: pnpm }
+      - uses: actions/setup-node@v5
+        with: { node-version: 26, cache: pnpm }
       - run: pnpm install --frozen-lockfile
       - run: node_modules/.bin/vite build ${{ matrix.args }} && node scripts/precompress.mjs
         working-directory: apps/web
