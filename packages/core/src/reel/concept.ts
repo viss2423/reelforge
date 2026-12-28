@@ -640,7 +640,9 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   },
   // One move of the camera through all of them: that suits whatever they are of.
   zoom: {
-    fit: (reel) => (reel.pictures.length >= 4 ? 0.62 : 0),
+    fit: (reel) =>
+      // (Takes of one moment lying on each other look like one photo on itself.)
+      reel.pictures.length >= 4 && new Set(reel.pictures.map((p) => p.group)).size >= 3 ? 0.62 : 0,
     shots: (reel, _tempo, turn, target) => {
       const pool = [...reel.pictures]
       const last = take(pool, (p) => standing(p.read))

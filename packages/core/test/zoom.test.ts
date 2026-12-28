@@ -5,12 +5,17 @@ import {
   assembleAutoEdit,
   createProject,
   evaluate,
+  formOf,
+  inViews,
   mainTrackLayout,
   makeConcepts,
+  namedIdea,
   meetGoal,
   READ_VERSION,
   readReel,
+  reelOfParts,
   validateProject,
+  QUICK_FORM,
   type Asset,
   type MediaClip,
   type Project,
@@ -273,4 +278,41 @@ it('puts a strong one between two weak ones', () => {
     const at = shots.flatMap((e, i) => (pale.includes(e.clip.assetId) ? [i] : []))
     for (const i of at) expect(at).not.toContain(i + 1)
   }
+})
+
+describe('Where it is offered', () => {
+  const ideas = (images: readonly Asset[], seconds = 10): string[] => {
+    const assets = Object.fromEntries(images.map((a) => [a.id, a]))
+    const moments = images.map((a) => ({ assetId: a.id, start: 0, end: 2 * SEC }))
+    const all = images.length < 4 ? inViews(moments, assets, seconds * SEC, 1) : moments
+    const parts = reelOfParts(all, assets)!
+    const o = { target: seconds * SEC, style: 'aesthetic' as const, seed: 1 }
+    return makeConcepts(parts.reel, { ...o, words: 'an infinite zoom' }).map((c) => c.id)
+  }
+  const some = (n: number): Asset[] => Array.from({ length: n }, (_, i) => photo(i, 'upright'))
+
+  it('not for one, two or three photos, whose parts would lie on each other', () => {
+    for (const n of [1, 2, 3])
+      for (const seconds of [5, 15, 30]) expect(ideas(some(n), seconds)).not.toContain('zoom')
+  })
+
+  it('not for one photo that was added several times', () => {
+    const same = some(6).map((a) => ({ ...a, read: { ...a.read!, print: print(3) } }))
+    expect(ideas(same)).not.toContain('zoom')
+  })
+
+  it('first when it is asked for by name, from four photos on', () => {
+    const own = (n: number) =>
+      some(n).map((a, i) => ({ ...a, read: { ...a.read!, print: print(i) } }))
+    for (const n of [4, 14, 40]) expect(ideas(own(n))[0]).toBe('zoom')
+    expect(namedIdea('a photo in a photo please')).toBe('zoom')
+    expect(namedIdea('zoom in on the dog')).toBeUndefined()
+  })
+
+  it('as a form that no other idea has, at any pace', () => {
+    for (const each of [0.3, 1, 3]) {
+      const forms = Object.keys(QUICK_FORM).map((id) => formOf(id, each * SEC))
+      expect(forms.filter((x) => x === 'zoom')).toHaveLength(1)
+    }
+  })
 })
