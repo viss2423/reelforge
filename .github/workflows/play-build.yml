@@ -1,0 +1,31 @@
+# Measuring only, never merged: web builds of several branches, to be compared on one machine.
+name: play-build
+on:
+  push:
+    branches: [work/play-tools]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: base, ref: e9c178c0, args: '' }
+          - { name: trace, ref: e9c178c0, args: '--minify false' }
+          - { name: worker, ref: work/play-worker, args: '' }
+          - { name: warm, ref: work/play-even, args: '' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ matrix.ref }}' }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: node_modules/.bin/vite build ${{ matrix.args }} && node scripts/precompress.mjs
+        working-directory: apps/web
+        env: { RF_E2E_WEB_DIST: '${{ github.workspace }}/out' }
+      - uses: actions/upload-artifact@v4
+        with: { name: 'web-${{ matrix.name }}', path: out, retention-days: 2 }
