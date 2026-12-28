@@ -1,0 +1,45 @@
+# Runs a few test files. Only on its own branch.
+name: Quick tests
+on:
+  push:
+    branches: [work/last-quick]
+permissions:
+  contents: read
+concurrency:
+  group: last-quick
+  cancel-in-progress: true
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version: 26, cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+        if: always()
+      - run: cd packages/core && pnpm exec vitest run
+        if: always()
+      - run: cd apps/web && pnpm exec vitest run test/editor test/app
+        if: always()
+      - run: cd apps/server && pnpm exec vitest run test/render/current.test.ts test/render/ahead.test.ts test/http test/jobs
+        if: always()
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env: { RF_E2E_SOFTWARE_GL: "1", RF_SHOTS: "${{ github.workspace }}/shots" }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with: { node-version: 26, cache: pnpm }
+      - run: bash scripts/ci-install.sh 240 sudo apt-get install -y ffmpeg
+      - run: pnpm install --frozen-lockfile
+      - run: bash scripts/ci-install.sh 510 pnpm --filter @reelforge/web exec playwright install --with-deps chromium webkit
+      - run: mkdir -p shots && cd apps/web && pnpm exec playwright test --retries=0 --project="iPhone 16" e2e/saved-while-away.spec.ts e2e/iphone.spec.ts e2e/full-flow.spec.ts
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with: { name: phone, path: "shots\napps/web/test-results" }
