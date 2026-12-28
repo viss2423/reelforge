@@ -8,6 +8,7 @@ concurrency:
   cancel-in-progress: true
 env:
   ROUND: longfew
+  APP_REF: '51f795f077f18ec7048e4d0d1acbccc001d27458'
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:
