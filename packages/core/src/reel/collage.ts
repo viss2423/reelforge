@@ -609,15 +609,15 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       } else if (kind === 'back') {
         const c = st.layer(back!.x, RUNS.sheet, start, end)
         c.motionOrigin = clone(st.run.origin)
+        // It goes on sideways: a photo that grows all the time is much more to save.
+        const all = filling(back!.x, FULL, 1.06)
+        const room = Math.max(0, (back!.x.w * all.s - W) / 2 - Math.abs(all.x - W / 2) - 2)
+        const go = Math.min(room, 0.02 * (long / 1000))
         setPoses(c, [
-          { t: 0, pose: filling(back!.x, FULL, 1.02) },
-          { t: long, pose: filling(back!.x, FULL, 1.08) },
+          { t: 0, pose: { ...all, x: all.x - side * go } },
+          { t: long, pose: { ...all, x: all.x + side * go } },
         ])
         layers.push(c, lay(s, mine.torn, s, back!.on, 'above'))
-        if (mine.cut && long >= SECOND) {
-          const spot = { ...over(s, mine.torn, mine.cut, back!.on), turn: -1.5 * side }
-          layers.push(lay(s, mine.cut, s, spot, 'above', landings(start, start + long / 2, 1)[0]!))
-        }
       } else if (kind === 'travel') {
         // Larger than the page: it goes by from one edge to the other, whole on the way.
         const w = (1500 * mine.torn.width!) / mine.torn.height!
