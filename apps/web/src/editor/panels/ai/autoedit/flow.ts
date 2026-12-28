@@ -112,6 +112,9 @@ import { pickStyle, vibeById, type AutoStyle } from './style.ts'
 /** Said while nothing but the song is waited for. */
 export const SONG_LABEL = 'Getting the song'
 export const PAPER_LABEL = 'Cutting out your photos'
+/** Notes: why a look asked for by name is not there, when the pictures would have done. */
+export const UNREAD = 'pictures not looked at'
+export const UNCUT = 'pictures not cut out'
 const METADATA_BUDGET_MS = 2_000
 const HOOK_BUDGET_MS = 12_000
 /** When the edit is already on screen the words may take this long. */
@@ -1098,6 +1101,12 @@ export const planAutoEdit = async (
       // Chosen for what the photos show: a cut-out that comes too late does not change that.
       cut: byHand ? cuts : mine.filter((x) => x.cut).length,
     })
+    if (
+      asked &&
+      choices.ideaId !== 'collage' &&
+      pick({ torn: photos.length, cut: cuts }).ideaId === 'collage'
+    )
+      notes.push(UNCUT)
     // (One or two photos do not say what a whole reel would be about.)
     if (pictured && choices.concepts && !few) {
       choices.titles = titleLook(style)
@@ -1105,6 +1114,8 @@ export const planAutoEdit = async (
       choices.english = /^(auto|en)$/.test(o.language)
     }
   }
+  if (visualOnly && media.some((a) => !(ctx.store.getState().assets[a.id] ?? a).read?.seen))
+    notes.push(UNREAD)
   // Stop optional work when the cut is ready, including speech.
   filmController.abort()
   paperController.abort()

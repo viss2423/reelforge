@@ -87,6 +87,8 @@ import {
   type Us,
   musicBed,
   asksForCreative,
+  dislikesIt,
+  wantsAnother,
   offersSong,
   wantsSong,
   lookMissed,
@@ -108,7 +110,13 @@ import { catalog } from '../panels/model/catalog.ts'
 import { isVideo, mainMediaClips } from '../panels/model/draft.ts'
 import { httpMusic } from '../panels/ai/autoedit/httpPorts.ts'
 import type { MusicPort, MusicTrack } from '../panels/ai/autoedit/ports.ts'
-import { assembleToLength, planAutoEdit, speechNote } from '../panels/ai/autoedit/flow.ts'
+import {
+  assembleToLength,
+  planAutoEdit,
+  speechNote,
+  UNCUT,
+  UNREAD,
+} from '../panels/ai/autoedit/flow.ts'
 import { buildsUp } from '../panels/ai/autoedit/selection.ts'
 import { songHere } from '../panels/ai/autoedit/song.ts'
 import { soundPreviewStore } from '../soundPreview.ts'
@@ -621,6 +629,17 @@ const runTurn = async (
       await applyIntents(typed, [{ kind: 'fit', seconds }], o, deps, ctx, true),
       'keywords',
     )
+  // "I don't like it" right after a change is about that change, not about the whole reel.
+  const latest = before.at(-2)
+  if (dislikesIt(typed) && latest && activeTurns(before).at(-1) === latest) {
+    const did = lastIntents(before).map((i) => (i.kind === 'do' ? i.step.do : i.kind))
+    if (did.length && did.every((k) => k === 'music'))
+      return rememberReader(
+        await applyIntents(typed, [{ kind: 'music' }], o, deps, ctx, true),
+        'keywords',
+      )
+    if (!did.some((k) => k === 'autoEdit' || k === 'auto_edit')) return undoTurns(1, deps)
+  }
   const named = nameSelected(typed, p, store.getState().selection.clipIds)
   const keywords = parseChatRequest(resolveReferences(named, lastIntents(before)))
   const plain = isPlainAsk(typed, keywords)
@@ -1674,7 +1693,7 @@ const autoRecipe = async (
   const edited = mainMediaClips(p).some((c) => c.origin?.by === 'autoedit')
   const seconds = i.seconds ?? (edited ? Math.max(1, reelLength(p) / SEC) : autoSeconds(p))
   // "More creative": every time another idea, as long as there are any.
-  const more = wishesOf(request).some(asksForCreative)
+  const more = wantsAnother(request) || wishesOf(request).some(asksForCreative)
   // (One that was undone was seen as well.)
   const had = [...new Set([...ideasOf(p), ...(hadIdeas.get(p.id) ?? [])])]
   const { revision } = deps.store.getState().sync
@@ -1702,7 +1721,17 @@ const autoRecipe = async (
   const idea = choices?.ideas.find((x) => x.id === choices.ideaId)
   const speech = !!variant.plan.captions
   const unread = speechNote(result)
-  const missed = speech ? undefined : lookMissed(request, variant.plan.creative?.idea)
+  const missed = speech
+    ? undefined
+    : lookMissed(
+        request,
+        variant.plan.creative?.idea,
+        result.notes.includes(UNREAD)
+          ? 'unread'
+          : result.notes.includes(UNCUT)
+            ? 'uncut'
+            : undefined,
+      )
   return {
     recipe: (d, ch) => {
       assembleToLength(d, variant.plan, { ...result.assets, ...deps.store.getState().assets })

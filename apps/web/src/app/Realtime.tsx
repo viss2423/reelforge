@@ -74,7 +74,7 @@ const notifyExport = (qc: ReturnType<typeof useQueryClient>, job: Job, open: () 
   if (job.status === 'done' && wasExportWatched(job.id))
     void import('@/exports/video.ts').then((m) => m.fetchAhead(job)).catch(() => undefined)
   // The open Export dialog already shows this job's result (and a toast would cover it).
-  if (isExportWatched(job.id)) return
+  if (isExportWatched(job.id, job.status === 'failed')) return
   if (job.status === 'done') {
     toast('Export ready', { tone: 'success', action: { label: 'View', onClick: open } })
   } else if (job.status === 'failed') {

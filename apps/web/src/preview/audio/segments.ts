@@ -84,8 +84,8 @@ export class AudioSegments {
   readonly #assets = new Map<string, AssetAudio>()
   readonly #cache: LruCache<string, AudioBuffer>
   readonly #loading = new Set<string>()
-  /** Called when a segment finishes decoding (so the engine can schedule it at once). */
-  onReady: (() => void) | undefined
+  /** Index ready to request pieces, or a piece ready to play. */
+  onReady: ((what: 'index' | 'segment') => void) | undefined
 
   /** `decoder` is asked for only when there is something to decode. */
   constructor(decoder: () => BaseAudioContext, files: MediaFiles, maxBytes: number) {
@@ -133,11 +133,11 @@ export class AudioSegments {
           } else {
             entry.failed = true
           }
-          this.onReady?.()
+          this.onReady?.('index')
         },
         () => {
           whole() // not MP4 at all
-          this.onReady?.()
+          this.onReady?.('index')
         },
       )
     }
@@ -169,7 +169,7 @@ export class AudioSegments {
         a.tries = 0
         this.#cache.set(key, buf, bufferBytes(buf))
         this.#loading.delete(key)
-        this.onReady?.()
+        this.onReady?.('segment')
       })
       .catch((err: unknown) => {
         if (!(err instanceof Undecodable) && ++a.tries < MAX_TRIES) {

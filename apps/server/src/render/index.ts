@@ -10,6 +10,7 @@
 import { ExportSettings, frameDuration, type Project, withoutMusic } from '@reelforge/core'
 import type { ExportPayload, JobContext, JobDefinition, PreviewPayload } from '../contracts.ts'
 import { exportFile } from '../paths.ts'
+import { keyOf, type MadeOf } from './current.ts'
 import { runCover, type CoverPayload } from './cover.ts'
 import { defaultDeps, renderProject, type RenderDeps, type RenderOutcome } from './pipeline.ts'
 
@@ -39,11 +40,18 @@ const outputFile = (ctx: JobContext): string => exportFile(ctx.paths, ctx.job.id
 export async function runExport(
   ctx: JobContext<ExportPayload>,
   deps: RenderDeps = defaultDeps,
-): Promise<RenderOutcome> {
+): Promise<RenderOutcome & MadeOf> {
   const loaded = loadProject(ctx, ctx.payload.projectId)
   const settings = ExportSettings.parse(ctx.payload.settings ?? {})
+  const of: MadeOf = {
+    made: keyOf({ store: ctx.store }, loaded, settings),
+    ...(ctx.build ? { build: ctx.build } : {}),
+  }
+  // Told while it runs: the reel can be changed meanwhile, and then this is no longer its video.
+  ctx.job.result = of
   const project = settings.music === 'none' ? withoutMusic(loaded) : loaded
-  return renderProject(ctx, { project, settings, output: outputFile(ctx) }, deps)
+  const out = await renderProject(ctx, { project, settings, output: outputFile(ctx) }, deps)
+  return { ...out, ...of }
 }
 
 /** Preview handler: a draft-quality, low-resolution render of [start, end). */
