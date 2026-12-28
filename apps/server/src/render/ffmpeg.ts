@@ -124,6 +124,21 @@ export class FfmpegStalledError extends FfmpegError {
   }
 }
 
+/** There is no room left for the video: no other encoder can help. */
+export class DiskFullError extends FfmpegError {
+  constructor(stderr = '') {
+    super(null, stderr)
+    this.name = 'DiskFullError'
+    this.message = 'The disk of the computer is full. Make some room on it and save again.'
+  }
+}
+
+/** True for what Node and FFmpeg say when nothing more can be written. */
+export const isDiskFull = (err: unknown): boolean =>
+  err instanceof DiskFullError ||
+  (err as NodeJS.ErrnoException | undefined)?.code === 'ENOSPC' ||
+  (err instanceof FfmpegError && /No space left on device/i.test(err.stderr))
+
 /** The run was cancelled through its AbortSignal. */
 export class FfmpegAbortError extends Error {
   constructor() {

@@ -43,7 +43,9 @@ import { collectAssets } from './assets.ts'
 import { cpuEncoder, pickEncoder, type EncoderPick } from './encoders.ts'
 import { isWarpFailure, stopWarps, warpDevice } from './gpuWarp.ts'
 import {
+  DiskFullError,
   FfmpegAbortError,
+  isDiskFull,
   FfmpegError,
   parseEbur128,
   parseLoudnorm,
@@ -544,7 +546,8 @@ export async function renderProject(
     try {
       duration = await encode(encoder)
     } catch (err) {
-      if (!encoder.hardware || !(err instanceof FfmpegError)) throw err
+      // (On a full disk the processor would work for minutes and fail as well.)
+      if (!encoder.hardware || !(err instanceof FfmpegError) || isDiskFull(err)) throw err
       // The GPU encoder failed (driver hiccup, session limit, unsupported size…): redo the
       // whole render on the CPU rather than fail the export.
       fallbackReason = err.message
@@ -583,6 +586,10 @@ export async function renderProject(
     await removeQuietly(partial)
     if (err instanceof FfmpegAbortError || ctx.signal.aborted) {
       throw ctx.signal.reason instanceof Error ? ctx.signal.reason : new FfmpegAbortError()
+    }
+    if (isDiskFull(err)) {
+      ctx.log.error({ err }, 'no room for the video')
+      throw new DiskFullError(err instanceof FfmpegError ? err.stderr : '')
     }
     throw err
   } finally {
