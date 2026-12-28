@@ -95,6 +95,8 @@ export interface JobContext<P = unknown> {
   paths: DataPaths
   tools: Toolchain
   store: Store
+  /** The version of the app that does it. */
+  build?: string
   log: Logger
   /** Enqueue a follow-up job (e.g. probe -> proxy/thumbnails/waveform). */
   enqueue<Q>(

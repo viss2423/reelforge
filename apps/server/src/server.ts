@@ -24,7 +24,8 @@ import { JobQueue } from './jobs/queue.ts'
 import { allJobDefinitions } from './jobs/registry.ts'
 import { isPushService, PushService } from './push/service.ts'
 import { HOST_ORIGIN, ReelMaker, reelJob } from './reels/maker.ts'
-import { AHEAD, aheadJob, keyOf, SaveAhead } from './render/ahead.ts'
+import { AHEAD, aheadJob, SaveAhead } from './render/ahead.ts'
+import { keyOf } from './render/current.ts'
 import { waitForLock } from './lock.ts'
 import type { AppLogger } from './logger.ts'
 import { backfillFilms } from './ai/film/index.ts'
@@ -272,6 +273,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
         aheadJob((project, settings) => keyOf({ store, build: build.sha }, project, settings)),
       ],
       concurrency: { 'gpu-encode': config.gpuEncodeConcurrency },
+      build: build.sha,
     })
     const warming = new AbortController()
     cleanup.push(() => warming.abort())

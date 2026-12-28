@@ -7,6 +7,7 @@ import type { Job } from '@reelforge/core'
 import { useRef, useState } from 'react'
 import { toast } from '@/components/Toast.tsx'
 import { isAbortError } from '@/lib/backoff.ts'
+import { setVideoSeen } from './seen.ts'
 import { shareFile } from './share.ts'
 import { getVideo, useExportVideo, type ExportVideo } from './video.ts'
 
@@ -43,6 +44,7 @@ export const useShareExport = (
 
   const share = () => {
     if (busy) return
+    setVideoSeen(job.id)
     // In the tap itself, and once only: opening the sheet must not wait or fail for it.
     if (copy && copied.current !== copy) {
       copied.current = copy

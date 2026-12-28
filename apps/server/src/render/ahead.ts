@@ -7,7 +7,6 @@
  * holds no update back. There is one at most, for the reel touched last, and it is no export of
  * the user's until they ask for it.
  */
-import { createHash } from 'node:crypto'
 import { rm, statfs } from 'node:fs/promises'
 import {
   ExportSettings,
@@ -20,6 +19,7 @@ import type { DataPaths, JobContext, JobDefinition, Logger } from '../contracts.
 import type { SqliteStore } from '../db/store.ts'
 import type { JobQueue } from '../jobs/queue.ts'
 import { exportFile, exportPoster } from '../paths.ts'
+import { keyOf } from './current.ts'
 import { runExport } from './index.ts'
 import type { RenderOutcome } from './pipeline.ts'
 
@@ -53,31 +53,6 @@ export interface AheadDeps {
   /** Runs from the mains (or has no battery). */
   mains?: () => Promise<boolean>
   room?: () => Promise<number>
-}
-
-/** Everything the picture and the sound are made of; not the name, the cover or the revision. */
-export const keyOf = (
-  d: Pick<AheadDeps, 'store' | 'build'>,
-  project: Project,
-  settings: ExportSettings,
-): string => {
-  const { name: _n, cover: _c, revision: _r, createdAt: _a, updatedAt: _u, ...made } = project
-  const ids = new Set(
-    project.tracks.flatMap((t) => t.clips.flatMap((c) => ('assetId' in c ? [c.assetId] : []))),
-  )
-  const parts = [...ids].map((id = '') => {
-    const a = d.store.getAsset(id)
-    return [id, a?.size, a?.matte, a?.cleanVoice]
-  })
-  const as = {
-    ...ExportSettings.parse(settings),
-    fps: settings.fps ?? project.settings.fps,
-    music: settings.music ?? 'keep',
-  }
-  const sorted = Object.entries(as).toSorted(([a], [b]) => (a < b ? -1 : 1))
-  return createHash('sha256')
-    .update(JSON.stringify([d.build, made, parts, sorted]))
-    .digest('hex')
 }
 
 export class SaveAhead {

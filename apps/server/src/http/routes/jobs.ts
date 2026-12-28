@@ -3,6 +3,7 @@ import { ExportSettings, JobKind, type Job } from '@reelforge/core'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { exportFile, exportPoster } from '../../paths.ts'
+import { currentExport } from '../../render/current.ts'
 import { type AppDeps, deviceOf, parse } from '../deps.ts'
 import { HttpError, notFound } from '../errors.ts'
 import { sendFile } from '../send.ts'
@@ -37,6 +38,8 @@ const safeFileName = (name: string): string =>
 export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
   const { store, queue, paths } = deps
 
+  const current = { store, queue, paths, build: deps.build?.sha }
+
   /** Prefer the queue's live copy (fresher progress than the throttled persisted one). */
   const fresh = (job: Job): Job => queue.active(job.id) ?? job
 
@@ -53,6 +56,10 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
     if (body.projectId && !store.getProject(body.projectId)) throw notFound('project')
     if (body.assetId && !store.getAsset(body.assetId)) throw notFound('asset')
     const asked = body.kind === 'export' ? ExportPayload.safeParse(body.payload).data : undefined
+    const project = asked && store.getProject(asked.projectId)
+    // The same video again, also after the reply was lost and the server started anew.
+    const same = project && (await currentExport(current, project, asked.settings))
+    if (same) return reply.code(200).send(same)
     const made = asked && deps.ahead?.take(asked.projectId, asked.settings)
     const job =
       made ??
@@ -66,6 +73,13 @@ export const jobRoutes = (app: FastifyInstance, deps: AppDeps): void => {
       if (requests.size > 200) requests.delete(requests.keys().next().value!)
     }
     return reply.code(201).send(job)
+  })
+
+  /** The export of this reel as it is now, for an app that was closed meanwhile. */
+  app.get('/api/projects/:id/export', async (req) => {
+    const project = store.getProject(parse(IdParams, req.params).id)
+    if (!project) throw notFound('project')
+    return { job: (await currentExport(current, project)) ?? null }
   })
 
   app.get('/api/jobs', async (req) => {

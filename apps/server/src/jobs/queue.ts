@@ -63,6 +63,8 @@ export interface QueueDeps {
   tools: Toolchain
   log: AppLogger
   definitions: readonly JobDefinition[]
+  /** Told to every job: which version of the app does it. */
+  build?: string
   concurrency?: Partial<Record<ResourceClass, number>>
   progressIntervalMs?: number
   clock?: () => number
@@ -563,6 +565,7 @@ export class JobQueue {
       paths: this.#deps.paths(),
       tools: this.#deps.tools,
       store: this.#deps.store,
+      ...(this.#deps.build ? { build: this.#deps.build } : {}),
       log,
       progress: (p, message, eta) => {
         if (job.status !== 'running' || r.ac.signal.aborted) return

@@ -2,12 +2,13 @@ import type { ExportSettings, Job } from '@reelforge/core'
 import { CircleAlert, Clapperboard, Cpu, X, Zap } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api, ApiError } from '@/api/index.ts'
-import { isRunningExport, useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
+import { useCancelJob, useJobs, useStartExport, useSystem } from '@/api/queries.ts'
 import { Button } from '@/components/Button.tsx'
 import { AdaptiveModal } from '@/components/Dialog.tsx'
 import { ProgressRing } from '@/components/ProgressRing.tsx'
 import { SegmentedControl } from '@/components/SegmentedControl.tsx'
 import { toast } from '@/components/Toast.tsx'
+import { setVideoSeen } from '@/exports/seen.ts'
 import { watchExport } from '@/exports/watch.ts'
 import { keepAwake, letSleep } from '@/lib/keepAwake.ts'
 import { formatBytes, formatDuration, formatEta } from '@/lib/format.ts'
@@ -22,6 +23,7 @@ import { useSoundPreview } from '../soundPreview.ts'
 import { codecSupport, encodableSettings } from './codecs.ts'
 import { estimateExportBytes, loadExportSettings, saveExportSettings } from './estimate.ts'
 import { MusicCredits } from './MusicCredits.tsx'
+import { useReelVideo } from './reelVideo.ts'
 import { ShareStep } from './ShareStep.tsx'
 
 type Fps = NonNullable<ExportSettings['fps']>
@@ -70,13 +72,19 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [jobId, setJobId] = useState<string | null>(null)
   const [addingMusic, setAddingMusic] = useState(false)
   const [preparing, setPreparing] = useState(false)
-  const projectId = useProjectId()
-  const job = useJobs((l) =>
-    jobId ? l.find((j) => j.id === jobId) : l.find((j) => isRunningExport(j, projectId)),
-  ).data
-  // An export that was already running (the app was reloaded, another device started it) is
-  // shown like one started here, and stays on screen when it finishes.
-  if (open && !jobId && job) setJobId(job.id)
+  /** "New export": the settings, although there is a video. */
+  const [anew, setAnew] = useState(false)
+  // The video of the reel as it is, begun before the app was closed or on another device, is
+  // shown like one started here.
+  const { job: video, known } = useReelVideo()
+  const listed = useJobs((l) => l.find((j) => j.id === jobId)).data
+  const job = jobId
+    ? (listed ?? (video?.id === jobId ? video : undefined))
+    : anew
+      ? undefined
+      : video
+  // It stays on screen when it finishes, whatever happens to the reel meanwhile.
+  if (open && !jobId && known && job) setJobId(job.id)
   const start = useStartExport()
   const system = useSystem()
   const duration = useDuration()
@@ -132,7 +140,13 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
   // Remembered as you go, so the top bar's quality chip always shows the current choice.
   useEffect(() => saveExportSettings(settings), [settings])
   // While this dialog shows the job, the global "Export ready" toast stays quiet.
-  useEffect(() => (open && jobId ? watchExport(jobId) : undefined), [open, jobId])
+  const shownId = open ? job?.id : undefined
+  const done = job?.status === 'done'
+  useEffect(() => {
+    if (!shownId) return
+    if (done) setVideoSeen(shownId)
+    return watchExport(shownId)
+  }, [shownId, done])
   // Keep the screen on while the progress is being watched and moving.
   const watching = open && job?.status === 'running'
   const progress = job?.progress
@@ -165,9 +179,9 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
 
   const close = () => {
     onClose()
-    // Keep a finished/running job visible if reopened soon; a fresh dialog starts at settings.
-    if (job && (job.status === 'done' || job.status === 'failed' || job.status === 'cancelled'))
-      setJobId(null)
+    // Opened again it shows the video of the reel as it is then, or the settings.
+    setJobId(null)
+    setAnew(false)
   }
 
   const showSettings = !job || job.status === 'cancelled'
@@ -198,7 +212,13 @@ export function ExportDialog({ open, onClose }: { open: boolean; onClose: () => 
           </Button>
         ) : job.status === 'done' || job.status === 'failed' ? (
           <div className="flex w-full gap-2">
-            <Button className="flex-1" onClick={() => setJobId(null)}>
+            <Button
+              className="flex-1"
+              onClick={() => {
+                setJobId(null)
+                setAnew(true)
+              }}
+            >
               New export
             </Button>
             <Button className="flex-1" onClick={close} data-testid="export-back-to-edit">

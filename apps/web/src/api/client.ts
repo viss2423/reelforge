@@ -673,6 +673,10 @@ export class ApiClient {
       signal,
     })
   }
+  /** The export that shows this reel as it is now, if there is one. */
+  reelVideo(projectId: string, signal?: AbortSignal): Promise<{ job: Job | null }> {
+    return this.request('GET', `/api/projects/${enc(projectId)}/export`, { signal })
+  }
   job(id: string, signal?: AbortSignal): Promise<Job> {
     return this.request('GET', `/api/jobs/${enc(id)}`, {
       schema: import.meta.env.DEV && Job,
