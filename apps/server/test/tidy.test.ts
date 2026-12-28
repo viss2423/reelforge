@@ -1,8 +1,6 @@
 /** What update.ps1 does with old releases (scripts/windows/tidy.mjs): never in the way of a new one. */
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { createServer } from 'node:https'
-import type { AddressInfo } from 'node:net'
 import {
   mkdir,
   mkdtemp,
@@ -18,10 +16,9 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createCa, issueLeaf } from '../src/net/certs.ts'
+import { runningApp } from './updater.ts'
 
 const TIDY = path.resolve(import.meta.dirname, '../../../scripts/windows/tidy.mjs')
-const UPDATE = path.join(path.dirname(TIDY), 'update.ps1')
 let releases: string
 beforeEach(async () => (releases = await mkdtemp(path.join(tmpdir(), 'rf-releases-'))))
 afterEach(() => rm(releases, { recursive: true, force: true, maxRetries: 5 }))
@@ -117,32 +114,18 @@ it.runIf(process.platform === 'win32')(
 it.runIf(process.platform === 'win32')(
   'the updater tidies with its lock free, and only while nobody uses the app',
   async () => {
-    const ca = await createCa('test')
-    const tls = await issueLeaf(ca, { dns: ['localhost'], ips: ['127.0.0.1'] })
-    let seen = 5
-    const app = createServer(tls, (_, res) => {
-      res.setHeader('content-type', 'application/json')
-      const updates = { enabled: true }
-      res.end(JSON.stringify({ ok: true, idle: true, seen, updates, build: { sha: sha(1) } }))
-    })
-    await new Promise<void>((r) => app.listen(0, '127.0.0.1', r))
-    const { port } = app.address() as AddressInfo
     const data = releases
     releases = path.join(data, 'releases')
     await mkdir(releases)
     await Promise.all([1, 2, 3].map((n) => release(n)))
     await release(4, 4000)
-    const update = () =>
-      promisify(execFile)(
-        'powershell',
-        `-NoProfile|-ExecutionPolicy|Bypass|-File|${UPDATE}|-DataDir|${data}|-HttpsPort|${port}|-Sha|${sha(1)}|-NodePath|${process.execPath}`.split(
-          '|',
-        ),
-      )
+    const app = await runningApp(data, sha(1))
+    const update = () => app.update('-Sha', sha(1))
+    app.says.seen = 5
     try {
       await update()
       expect(await there()).toContain(sha(4))
-      seen = 3600
+      app.says.seen = 3600
       let over = false
       const run = update().finally(() => (over = true))
       while (!over && !existsSync(at(`old-${sha(4)}`))) await new Promise((r) => setTimeout(r, 5))
@@ -160,7 +143,6 @@ it.runIf(process.platform === 'win32')(
       expect(await there()).not.toContain(`old-${sha(4)}`)
     } finally {
       app.close()
-      app.closeAllConnections()
       releases = data
     }
   },
