@@ -26,6 +26,7 @@ import {
   type ExportSettings,
   type LoudnessPass,
   type Project,
+  type RenderPlan,
 } from '@reelforge/core'
 import type { JobContext } from '../contracts.ts'
 import { readyMatte } from '../ai/matte/index.ts'
@@ -40,6 +41,7 @@ import { flatFontsDir } from '../packs/fonts.ts'
 import { activeLocalDir, localPacksRoot } from '../packs/local.ts'
 import { collectAssets } from './assets.ts'
 import { cpuEncoder, pickEncoder, type EncoderPick } from './encoders.ts'
+import { isWarpFailure, stopWarps, warpDevice } from './gpuWarp.ts'
 import {
   FfmpegAbortError,
   FfmpegError,
@@ -156,20 +158,31 @@ function passProgress(
   }
 }
 
+/** Puts what FFmpeg reads besides its arguments where the plan says. */
+const writePlan = (plan: RenderPlan): Promise<unknown> =>
+  Promise.all([
+    writeFile(plan.filterGraphPath, plan.filterGraph),
+    ...plan.programs.map((p) => writeFile(p.path, p.text)),
+  ])
+
 /** So long a program may do nothing at all before it counts as hung. */
 const STALLED_MS = 45_000
 
-/** FFmpeg for a save. One that hangs is started once more before it counts as failed. */
+/**
+ * FFmpeg for a save. One that hangs is started once more before it counts as failed, unless the
+ * graphics chip moves its photos: then that is what is left out the next time.
+ */
 async function runWatched(
   ctx: JobContext,
   o: Omit<RunFfmpegOptions, 'bin' | 'stalledMs'>,
+  again = true,
 ): Promise<RunFfmpegResult> {
   const run = (): Promise<RunFfmpegResult> =>
     runFfmpeg({ ...o, bin: ctx.tools.ffmpeg, stalledMs: STALLED_MS })
   try {
     return await run()
   } catch (err) {
-    if (!(err instanceof FfmpegStalledError)) throw err
+    if (!again || !(err instanceof FfmpegStalledError)) throw err
     ctx.log.warn({ job: ctx.job.id, stderr: err.stderr.slice(-500) }, 'FFmpeg hung; once more')
     return run()
   }
@@ -248,19 +261,26 @@ async function encodePieces(
         ...context,
         settings: { ...context.settings, range },
         filterGraphPath: path.join(o.work, `piece-${i}.txt`),
+        ...(context.warps && {
+          warps: { ...context.warps, path: (n) => path.join(o.work, `piece-${i}-${n}.cl`) },
+        }),
         output: file(i),
       },
       'picture',
     )
-    await writeFile(plan.filterGraphPath, plan.filterGraph)
-    await runWatched(ctx, {
-      args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
-      signal,
-      onProgress: (p) => {
-        done[i] = Math.min(plan.duration, Math.max(done[i]!, p.outTimeUs ?? 0))
-        report()
+    await writePlan(plan)
+    await runWatched(
+      ctx,
+      {
+        args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
+        signal,
+        onProgress: (p) => {
+          done[i] = Math.min(plan.duration, Math.max(done[i]!, p.outTimeUs ?? 0))
+          report()
+        },
       },
-    })
+      plan.programs.length === 0,
+    )
     done[i] = plan.duration
     report()
   }
@@ -459,10 +479,16 @@ export async function renderProject(
     const measured = pieces ? {} : await sound
 
     let hwDecode = base.hwaccel !== undefined
+    let warps = req.preview ? undefined : await warpDevice(ctx.tools, ctx.paths.tmp, ctx.log)
+    ctx.signal.throwIfAborted()
     const encodeOnce = async (encoder: EncoderPick): Promise<number> => {
       const { hwaccel: _hw, hwaccelCodecs: _codecs, ...soft } = base
       const context: CompileContext = {
         ...(hwDecode ? base : soft),
+        // (Not with the encoder of the processor: then the graphics chip has just failed.)
+        ...(warps && encoder.hardware
+          ? { warps: { device: warps, path: (n) => path.join(work, `warp-${n}.cl`) } }
+          : {}),
         ...measured,
         encoder,
         filterGraphPath: path.join(work, 'graph.txt'),
@@ -478,12 +504,16 @@ export async function renderProject(
           sound: () => sounded ?? performance.now() - soundFrom,
         })
       const plan = compileRender(project, context)
-      await writeFile(plan.filterGraphPath, plan.filterGraph)
-      await runWatched(ctx, {
-        args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
-        signal: ctx.signal,
-        onProgress: passProgress(ctx, plan.duration, encodeFrom, 0.98, 'Encoding', left),
-      })
+      await writePlan(plan)
+      await runWatched(
+        ctx,
+        {
+          args: ['-progress', 'pipe:1', '-nostats', ...applyHwaccelOverride(plan.args)],
+          signal: ctx.signal,
+          onProgress: passProgress(ctx, plan.duration, encodeFrom, 0.98, 'Encoding', left),
+        },
+        plan.programs.length === 0,
+      )
       return plan.duration
     }
     // The decode device could not be set up (GPU gone, RDP, session 0): decode in software,
@@ -492,7 +522,15 @@ export async function renderProject(
       try {
         return await encodeOnce(encoder)
       } catch (err) {
-        if (!hwDecode || !(err instanceof FfmpegError) || !isHwDecodeFailure(err.stderr)) throw err
+        if (!(err instanceof FfmpegError)) throw err
+        const hung = err instanceof FfmpegStalledError
+        if (warps && encoder.hardware && (hung || isWarpFailure(err.stderr))) {
+          stopWarps(err.message, ctx.log)
+          warps = undefined
+          await removeQuietly(partial)
+          return encode(encoder)
+        }
+        if (!hwDecode || !isHwDecodeFailure(err.stderr)) throw err
         disableHwDecode(err.message, ctx.log)
         hwDecode = false
         await removeQuietly(partial)

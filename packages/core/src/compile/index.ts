@@ -29,6 +29,7 @@ import {
   pictureParts,
 } from './video.ts'
 import { CANVAS_W, type VideoEnv } from './visual.ts'
+import { Warps } from './warp.ts'
 
 export type {
   CompileAsset,
@@ -38,6 +39,8 @@ export type {
   RenderPlan,
 } from './types.ts'
 export { CompileError } from './errors.ts'
+export { escapeFilterPath } from './escape.ts'
+export { Warps, type Affine, type WarpProgram } from './warp.ts'
 export { Graph } from './graph.ts'
 export { joinTransition } from './transitions.ts'
 export { ADJUSTMENT_MAPPING, chromaCurve, lumaCurve, lutyuvFilter } from './adjustments.ts'
@@ -119,7 +122,13 @@ export function renderPieces(
 }
 
 /** The picture from its layers to the pixel format of the encoder; returns the output label. */
-function buildVideo(g: Graph, project: Project, ctx: CompileContext, p: Prepared): string {
+function buildVideo(
+  g: Graph,
+  project: Project,
+  ctx: CompileContext,
+  p: Prepared,
+  warps: Warps | undefined,
+): string {
   const { fps, window, layout } = p
   const { width: W, height: H } = ctx.size ?? exportSize(ctx.settings.resolution)
   const env: VideoEnv = {
@@ -130,6 +139,7 @@ function buildVideo(g: Graph, project: Project, ctx: CompileContext, p: Prepared
     S: W / CANVAS_W,
     fps,
     scaler: SCALERS[ctx.settings.quality],
+    warps,
   }
   let video = buildPicture(env, project, layout, window)
   if (ctx.assBehindPath) {
@@ -161,7 +171,9 @@ export function compileRender(
   const g = new Graph()
   // The pictures come from a list of files (concat demuxer) when only the sound is to be made.
   const joined = typeof only === 'object' ? only.sound : undefined
-  const video = joined === undefined ? buildVideo(g, project, ctx, prepared) : undefined
+  const warps = ctx.warps && new Warps(ctx.warps.path)
+  const video = joined === undefined ? buildVideo(g, project, ctx, prepared, warps) : undefined
+  const programs = warps?.programs() ?? []
   const audio =
     only === 'picture'
       ? undefined
@@ -172,6 +184,9 @@ export function compileRender(
     '-hide_banner',
     '-nostdin',
     '-y',
+    ...(programs.length > 0
+      ? ['-init_hw_device', `opencl=warp:${ctx.warps!.device}`, '-filter_hw_device', 'warp']
+      : []),
     ...g.inputArgs(),
     ...(joined === undefined ? [] : ['-f', 'concat', '-safe', '0', '-i', joined]),
     '-/filter_complex',
@@ -216,6 +231,7 @@ export function compileRender(
     args,
     filterGraph: g.toString(),
     filterGraphPath: ctx.filterGraphPath,
+    programs,
     duration,
     frames,
     width,

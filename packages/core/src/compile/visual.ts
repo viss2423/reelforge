@@ -30,8 +30,14 @@ import { isHdr, tonemapFilters, displaySize } from './color.ts'
 import { applyPixelEffects, effectMotion, resolveEffects, type ResolvedEffect } from './effects.ts'
 import { filter } from './escape.ts'
 import { num, piecewise } from './expr.ts'
-import { inverseAffinePoint, perspectiveFilter, rotateZoomInverse } from './geometry.ts'
-import type { Graph } from './graph.ts'
+import {
+  inverseAffine,
+  inverseAffinePoint,
+  perspectiveFilter,
+  rotateZoomInverse,
+  type Placement,
+} from './geometry.ts'
+import type { Graph, MaybeFilter } from './graph.ts'
 import type { ClipWindow } from './layout.ts'
 import { adjustmentFilters, adjustmentsNeutral, applyLut, chromaKeyFilter } from './look.ts'
 import {
@@ -46,6 +52,7 @@ import {
 } from './signal.ts'
 import { sliceSpeedMap, sourceAt, speedMap, videoSpeedFilter } from './speed.ts'
 import { hwaccelFor, type CompileAsset, type CompileContext } from './types.ts'
+import type { Warps } from './warp.ts'
 
 /** Canvas size in canvas px (all transforms are authored in this space). */
 export const CANVAS_W = 1080
@@ -87,6 +94,8 @@ export interface VideoEnv {
    * text drawn on the normal composite.
    */
   subject?: boolean
+  /** Set when the graphics chip works out the warps. */
+  warps?: Warps
 }
 
 const even = (x: number): number => Math.max(2, Math.round(x / 2) * 2)
@@ -286,6 +295,50 @@ const holdStill = (frames: number, fps: number): (string | undefined)[] => [
   `fps=${fps}`,
   `trim=end_frame=${frames}`,
 ]
+
+/** So many pixels a warp has to work out before it is worth a program of its own. */
+const WORTH_A_PROGRAM = 20_000_000
+
+/**
+ * Moves, turns and grows a picture: `frames` pictures of w×h, each with what `at` says. A still
+ * comes as one picture and is only repeated here, so what was done to it before was done once. The
+ * graphics chip does it when it may, otherwise the `filters`.
+ */
+function warp(
+  env: VideoEnv,
+  label: string,
+  o: {
+    still: boolean
+    frames: number
+    w: number
+    h: number
+    pixFmt: 'yuv420p' | 'yuva420p'
+    at: (frame: number) => Placement
+    before?: MaybeFilter
+    filters: readonly MaybeFilter[]
+  },
+): string {
+  const hold = o.still ? holdStill(o.frames, env.fps) : []
+  const program =
+    env.warps && o.frames * o.w * o.h >= WORTH_A_PROGRAM
+      ? env.warps.add(
+          o.w,
+          Array.from({ length: o.frames }, (_, k) => inverseAffine(o.at(k))),
+        )
+      : undefined
+  if (!program) return env.g.chain(label, [o.before, ...hold, ...o.filters])
+  return env.g.chain(label, [
+    'hwupload',
+    ...hold,
+    filter('program_opencl', {
+      source: program.path.replaceAll('\\', '/'),
+      kernel: program.kernel,
+      size: `${o.w}x${o.h}`,
+    }),
+    'hwdownload',
+    `format=${o.pixFmt}`,
+  ])
+}
 
 /** Extra source read past the window so `fps`/`tpad` always have a closing frame. */
 export const SOURCE_MARGIN_US = 100_000
@@ -837,6 +890,13 @@ function prescaled(
 /** True when anything but the opacity of a clip changes. */
 const moves = (m: ClipMotion): boolean => ![m.cx, m.cy, m.z, m.rot].every(isStatic)
 
+/**
+ * One pixel, and a trace more: a place exactly between two even pixels (a picture that rests on
+ * an odd one) goes to the same of them, whoever does the sum: this program, `perspective` or
+ * `overlay`.
+ */
+const EVEN = 1.0001
+
 /** The even pixel nearest to `x`: `overlay` places 4:2:0 pictures on even pixels only. */
 const evenPixel = (x: number): number => 2 * Math.floor((x + 1) / 2)
 
@@ -1040,8 +1100,9 @@ function onCanvas(
   const { q, PW, PH, ox, oy, w, h, W: FW, H: FH } = part
   const headUs = framesToUs(win.head, fps)
   const region = { x0: ox / PW, y0: oy / PH, x1: (ox + w) / PW, y1: (oy + h) / PH }
-  const once = !moves(m) && s.src.kind === 'image' && win.frames > 1
-  const shot = once ? { ...win, frames: 1 } : win
+  const still = s.src.kind === 'image' && win.frames > 1
+  const once = !moves(m) && still
+  const shot = still ? { ...win, frames: 1 } : win
   let label = decodeMedia(env, clip, s.src, shot, { w, h, region, alpha: s.keepAlpha })
   const border = printedBorder(env, clip)
   if (border) label = g.chain(label, edgeOf(border, q * S, part))
@@ -1051,20 +1112,40 @@ function onCanvas(
   label = g.chain(label, [
     key ? key : 'format=yuva420p',
     `pad=${FW}:${FH}:${CLEAR}:${CLEAR}:color=black@0`,
-    perspectiveFilter(
-      FW,
-      FH,
-      rotateZoomInverse({
-        ocx: `(${m.cx.expr(T)}*${num(S)}-${part.x})`,
-        ocy: `(${m.cy.expr(T)}*${num(S)}-${part.y})`,
-        scx: num(PW / 2 - ox + CLEAR),
-        scy: num(PH / 2 - oy + CLEAR),
-        z: `(${m.z.expr(T)}/${num(q)})`,
-        theta: turned ? m.rot.expr(T) : undefined,
-      }),
-    ),
-    FW === part.across && FH === part.up ? undefined : `crop=${part.across}:${part.up}:0:0`,
   ])
+  label = warp(env, label, {
+    still: still && !once,
+    frames: once ? 1 : win.frames,
+    w: part.across,
+    h: part.up,
+    pixFmt: 'yuva420p',
+    at: (k) => {
+      const us = framesToUs(win.head + k, fps)
+      return {
+        ocx: m.cx.at(us) * S - part.x,
+        ocy: m.cy.at(us) * S - part.y,
+        scx: PW / 2 - ox + CLEAR,
+        scy: PH / 2 - oy + CLEAR,
+        z: m.z.at(us) / q,
+        theta: m.rot.at(us),
+      }
+    },
+    filters: [
+      perspectiveFilter(
+        FW,
+        FH,
+        rotateZoomInverse({
+          ocx: `(${m.cx.expr(T)}*${num(S)}-${part.x})`,
+          ocy: `(${m.cy.expr(T)}*${num(S)}-${part.y})`,
+          scx: num(PW / 2 - ox + CLEAR),
+          scy: num(PH / 2 - oy + CLEAR),
+          z: `(${m.z.expr(T)}/${num(q)})`,
+          theta: turned ? m.rot.expr(T) : undefined,
+        }),
+      ),
+      FW === part.across && FH === part.up ? undefined : `crop=${part.across}:${part.up}:0:0`,
+    ],
+  })
   const hold = (l: string): string => (once ? g.chain(l, holdStill(win.frames, fps)) : l)
   label =
     m.opacity.constant === undefined
@@ -1111,10 +1192,10 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   /** How far its middle is from that of the whole picture. */
   const aside = cut ? { x: cut.ox + (w - PW) / 2, y: cut.oy + (h - PH) / 2 } : { x: 0, y: 0 }
   // A still that keeps its size and tilt is worked out once, then held.
-  const once =
-    !warps && s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill && win.frames > 1
-  // One frame for each pose until they are warped; then each is held as long as it lasts.
-  const shot = poses || once ? { ...win, frames: poses?.length ?? 1 } : win
+  const still = s.src.kind === 'image' && s.effects.length === 0 && !s.wantFill && win.frames > 1
+  const once = still && !warps
+  // One picture until it is warped: for each pose or frame, or once for all of them.
+  const shot = still ? { ...win, frames: 1 } : win
   let label: string
   if (clip.type === 'sticker') {
     label = decode(env, clip, s.src, shot, stickerPre(env, PW))
@@ -1169,27 +1250,49 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   if (warps) {
     const rotating = !rotStatic || m.rot.constant !== 0
     // What `overlay` cannot place, unless one warp serves several frames.
-    const rest = (of: string): string => (poses ? '' : `+mod(${of}+1,2)-1`)
+    const rest = (of: string): string => (poses ? '' : `+mod(${of}+${EVEN},2)-${EVEN}`)
+    label = g.chain(label, [`pad=${BW}:${BH}:(ow-iw)/2:(oh-ih)/2:color=black@0`])
+    const frames = poses?.length ?? win.frames
+    label = warp(env, label, {
+      still: still && frames > 1,
+      frames,
+      w: BW,
+      h: BH,
+      pixFmt: 'yuva420p',
+      at: (k) => {
+        const us = framesToUs(win.head + (poses ? poses[k]!.from : k), fps)
+        const over = (v: number): number => (poses ? 0 : v - 2 * Math.floor((v + EVEN) / 2))
+        return {
+          ocx: BW / 2 + over(m.cx.at(us) * S - BW / 2 + aside.x),
+          ocy: BH / 2 + over(m.cy.at(us) * S - BH / 2 + aside.y),
+          scx: BW / 2,
+          scy: BH / 2,
+          z: m.z.at(us) / q,
+          theta: m.rot.at(us),
+        }
+      },
+      filters: [
+        perspectiveFilter(
+          BW,
+          BH,
+          rotateZoomInverse({
+            ocx: `(${num(BW / 2)}${rest(left(T))})`,
+            ocy: `(${num(BH / 2)}${rest(top(T))})`,
+            scx: num(BW / 2),
+            scy: num(BH / 2),
+            z: zStatic
+              ? num(m.z.constant! / q)
+              : (posed((p) => p.z / q) ?? `(${m.z.expr(T)}/${num(q)})`),
+            theta: rotating
+              ? rotStatic
+                ? num(m.rot.constant!)
+                : (posed((p) => p.rot) ?? m.rot.expr(T))
+              : undefined,
+          }),
+        ),
+      ],
+    })
     label = g.chain(label, [
-      `pad=${BW}:${BH}:(ow-iw)/2:(oh-ih)/2:color=black@0`,
-      perspectiveFilter(
-        BW,
-        BH,
-        rotateZoomInverse({
-          ocx: `(${num(BW / 2)}${rest(left(T))})`,
-          ocy: `(${num(BH / 2)}${rest(top(T))})`,
-          scx: num(BW / 2),
-          scy: num(BH / 2),
-          z: zStatic
-            ? num(m.z.constant! / q)
-            : (posed((p) => p.z / q) ?? `(${m.z.expr(T)}/${num(q)})`),
-          theta: rotating
-            ? rotStatic
-              ? num(m.rot.constant!)
-              : (posed((p) => p.rot) ?? m.rot.expr(T))
-            : undefined,
-        }),
-      ),
       ...(poses
         ? [
             `setpts='${piecewise(
@@ -1233,7 +1336,7 @@ export function buildSprite(env: VideoEnv, s: SpriteInput): { sprite: Sprite; fi
   if (warps && !poses) {
     // The same sum as in the warp, so that both change to the next even pixel in the same frame.
     const place = (of: (t: string) => string) => (frame: string) =>
-      `2*floor((${of(localTime(headUs, `(${frame}/${fps})`))}+1)/2)`
+      `2*floor((${of(localTime(headUs, `(${frame}/${fps})`))}+${EVEN})/2)`
     return { sprite: { label, animated, x: place(left), y: place(top) }, fill }
   }
   const at = Array.from({ length: win.frames }, (_, k) => {
@@ -1396,29 +1499,49 @@ export function renderMainClip(
     // the crop selects exactly the whole-pixel window that is then scaled 1:1 to BW×BH, so
     // the warp's centre offset (ox, oy) is exact.
     const region = { x0: ox / PW, y0: oy / PH, x1: (ox + BW) / PW, y1: (oy + BH) / PH }
-    const decoded = decodeMedia(env, clip, src, win, { w: BW, h: BH, region })
+    const still = src.kind === 'image' && win.frames > 1
+    const shot = still ? { ...win, frames: 1 } : win
+    const decoded = decodeMedia(env, clip, src, shot, { w: BW, h: BH, region })
     // perspective's output is its input size: pad up to the canvas if the window is smaller.
     const FW = Math.max(W, BW)
     const FH = Math.max(H, BH)
     const T = localTime(headUs, `((in-1)/${fps})`)
     const rotating = !isStatic(m.rot) || m.rot.constant !== 0
-    label = g.chain(decoded, [
-      FW > BW || FH > BH ? `pad=${FW}:${FH}:0:0` : undefined,
-      perspectiveFilter(
-        FW,
-        FH,
-        rotateZoomInverse({
-          ocx: `(${m.cx.expr(T)}*${num(S)})`,
-          ocy: `(${m.cy.expr(T)}*${num(S)})`,
-          scx: num(PW / 2 - ox),
-          scy: num(PH / 2 - oy),
-          z: `(${m.z.expr(T)}/${num(q)})`,
-          theta: rotating ? m.rot.expr(T) : undefined,
-        }),
-        { interpolation: 'linear' },
-      ),
-      FW === W && FH === H ? undefined : `crop=${W}:${H}:0:0`,
-    ])
+    label = warp(env, decoded, {
+      still,
+      frames: win.frames,
+      w: W,
+      h: H,
+      pixFmt: 'yuv420p',
+      at: (k) => {
+        const us = framesToUs(win.head + k, fps)
+        return {
+          ocx: m.cx.at(us) * S,
+          ocy: m.cy.at(us) * S,
+          scx: PW / 2 - ox,
+          scy: PH / 2 - oy,
+          z: m.z.at(us) / q,
+          theta: m.rot.at(us),
+        }
+      },
+      before: FW > BW || FH > BH ? `pad=${FW}:${FH}:0:0` : undefined,
+      filters: [
+        perspectiveFilter(
+          FW,
+          FH,
+          rotateZoomInverse({
+            ocx: `(${m.cx.expr(T)}*${num(S)})`,
+            ocy: `(${m.cy.expr(T)}*${num(S)})`,
+            scx: num(PW / 2 - ox),
+            scy: num(PH / 2 - oy),
+            z: `(${m.z.expr(T)}/${num(q)})`,
+            theta: rotating ? m.rot.expr(T) : undefined,
+          }),
+          { interpolation: 'linear' },
+        ),
+        FW === W && FH === H ? undefined : `crop=${W}:${H}:0:0`,
+      ],
+    })
   } else {
     const { sprite, fill } = buildSprite(env, {
       clip,

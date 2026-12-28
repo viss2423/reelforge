@@ -14,6 +14,7 @@
  */
 import { num } from './expr.ts'
 import { filter } from './escape.ts'
+import type { Affine } from './warp.ts'
 
 /** Inverse affine map from output pixel coordinates to source pixel coordinates. */
 export interface InverseAffine {
@@ -76,12 +77,25 @@ export function perspectiveFilter(
   })
 }
 
+/** A placement as {@link rotateZoomInverse} takes it, in numbers. */
+export interface Placement {
+  ocx: number
+  ocy: number
+  scx: number
+  scy: number
+  z: number
+  theta: number
+}
+
+/** The same inverse map as the numbers of its two sums. */
+export function inverseAffine(o: Placement): Affine {
+  const c = Math.cos(o.theta) / o.z
+  const s = Math.sin(o.theta) / o.z
+  return [c, s, o.scx - o.ocx * c - o.ocy * s, -s, c, o.scy - o.ocy * c + o.ocx * s]
+}
+
 /** JS evaluation of the same inverse map (for coverage checks and tests). */
-export function inverseAffinePoint(
-  u: number,
-  v: number,
-  o: { ocx: number; ocy: number; scx: number; scy: number; z: number; theta: number },
-): { x: number; y: number } {
+export function inverseAffinePoint(u: number, v: number, o: Placement): { x: number; y: number } {
   const dx = u - o.ocx
   const dy = v - o.ocy
   const c = Math.cos(o.theta)

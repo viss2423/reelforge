@@ -1,6 +1,7 @@
 /** Public types of the render compiler (re-exported from `compile/index.ts`). */
 import type { Asset, ExportSettings, Us } from '../schema.ts'
 import type { AnimationPreset, EffectPreset } from '../packs.ts'
+import type { WarpProgram } from './warp.ts'
 
 export interface EncoderChoice {
   /** e.g. 'h264_amf', 'hevc_nvenc', 'libx264', 'libsvtav1' */
@@ -77,6 +78,11 @@ export interface CompileContext {
    * are copied back to system memory for the filter graph. Unset = every video source.
    */
   hwaccelCodecs?: readonly string[]
+  /**
+   * Set when the graphics chip may work out warps: the OpenCL device (`platform.device`, as
+   * FFmpeg counts them) and the path of the n-th program, which the plan has the text of.
+   */
+  warps?: { device: string; path: (n: number) => string }
 }
 
 /** The `-hwaccel` to request for a source asset under `ctx` (undefined = software decode). */
@@ -95,6 +101,8 @@ export interface RenderPlan {
   args: string[]
   filterGraph: string
   filterGraphPath: string
+  /** Files to write next to the graph, which reads them. */
+  programs: readonly WarpProgram[]
   duration: Us
   frames: number
   /** Output pixel size after export scaling. */
