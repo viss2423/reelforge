@@ -420,20 +420,29 @@ export function nextIdea(c: CreativeChoices): string | undefined {
 /**
  * "Make it more creative" is a new idea, not the best one once more: the best this reel has not
  * had yet (`had`, newest first) nor the reel before it (`before`), and when it had them all the
- * one from longest ago.
+ * one from longest ago. Of those it has not had, one that looks like none of them (`form`): under
+ * another name the same wall of pictures is the same reel to whoever watches it.
  */
 export function freshIdea(
   c: CreativeChoices,
   had: readonly string[],
   before?: string,
+  form: (id: string) => string = (id) => id,
 ): CreativeChoices {
   if (c.preserveOrder || !had.length) return c
   const ids = [...(c.concepts ?? []).map((x) => x.id), ...(c.concepts ? [] : ROTATION)].filter(
     (id) => c.ideas.some((i) => i.id === id),
   )
+  const forms = [...had, ...(before ? [before] : [])].map(form)
+  /** How many reels ago it looked like that. */
+  const ago = (id: string): number => {
+    const at = forms.indexOf(form(id))
+    return at < 0 ? forms.length : at
+  }
+  const fresh = ids.filter((id) => !had.includes(id)).toSorted((a, b) => ago(b) - ago(a))
   const ideaId =
-    ids.find((id) => !had.includes(id) && id !== before) ??
-    ids.find((id) => !had.includes(id)) ??
+    fresh.find((id) => id !== before) ??
+    fresh[0] ??
     ids.toSorted((a, b) => had.indexOf(b) - had.indexOf(a)).find((id) => id !== before)
   return ideaId ? { ...c, ideaId } : c
 }

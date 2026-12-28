@@ -1195,6 +1195,19 @@ function turnsOf(concept: Concept, reel: ReelRead): number[] {
 
 /** Below this per picture the form runs through the whole reel (signatures.ts). */
 const FORM_LEAST: Us = 1.3 * SEC
+/** The form that then runs through it: several ideas share one, and look alike. */
+export const QUICK_FORM: Readonly<Record<ConceptId, 'wall' | 'pile' | 'bands' | 'paper'>> = {
+  chapters: 'wall',
+  daylight: 'wall',
+  colours: 'pile',
+  closer: 'pile',
+  match: 'bands',
+  pulse: 'bands',
+  collage: 'paper',
+}
+/** What one sees of an idea in a reel with this long for each picture. */
+export const formOf = (id: string, each: Us): string =>
+  each < FORM_LEAST && id in QUICK_FORM ? QUICK_FORM[id as ConceptId] : id
 /** Then the last picture is up this much longer than the others, for all of them together. */
 const FAST_LAST: Readonly<Record<ConceptId, number>> = {
   chapters: 2.4,

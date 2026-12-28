@@ -50,6 +50,7 @@ import {
   PAPER_WAIT_MS,
   CONCEPT_IDS,
   ideasOf,
+  formOf,
   namedIdea,
   wantsHandmade,
   type ReelRead,
@@ -1074,7 +1075,10 @@ export const planAutoEdit = async (
             paper,
             ...(words ? { words } : {}),
           })
-      return o.had && !namedIdea(words) ? freshIdea(c, o.had, others[0]) : c
+      if (!o.had || namedIdea(words)) return c
+      // (Views of one to three photos have a form for each idea.)
+      const each = few ? target : target / Math.max(1, parts?.reel.pictures.length ?? 1)
+      return freshIdea(c, o.had, others[0], (id) => formOf(id, each))
     }
     // Paper is worth waiting for only where it would be the best idea with all of it there.
     const cuts = photos.filter((id) => canCutOut(assets[id]?.subject)).length
