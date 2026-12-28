@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-const { startServer, J, pairing } = await import('./make.mjs')
+const { startServer, pairing } = await import('./make.mjs')
 const [app, , , out, , web] = process.argv.slice(2)
 const { chromium } = createRequire(path.join(app, 'apps/web/package.json'))('@playwright/test')
 const rows = fs

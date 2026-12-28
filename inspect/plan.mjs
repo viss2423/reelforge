@@ -184,8 +184,76 @@ const half = [
   c('pulse-30', 8, 30, ['wedding', 'beach'], { words: 'rhythm', people: true }),
 ]
 /** People at the sides of their photos: who is cut off, before and after. */
-const SIDES = ["038f0672c942894e", "04cf81f7483d5c72", "09c4a0850381c2bc", "4ed3059b1fb35995", "0793f813de326890", "7e38a4ff5959f515", "249e598921ba7ec3", "0febb73bc4cda56e", "4f7930bdc1214e9e", "16315ea0ef47c830", "149b9d99173a9862", "02b85aaf5e24630e", "15fab63c26dd0012", "7a91971d77e05b20"]
-const OF_IDEA = {"closer8": ["04cf81f7483d5c72", "7e38a4ff5959f515", "249e598921ba7ec3", "4ed3059b1fb35995", "09c4a0850381c2bc", "038f0672c942894e", "1b150af36d87a735", "04728d00324ff2af"], "closer14": ["149b9d99173a9862", "038f0672c942894e", "09c4a0850381c2bc", "249e598921ba7ec3", "0793f813de326890", "4ed3059b1fb35995", "04cf81f7483d5c72", "7e38a4ff5959f515", "3904e55c56a3169d", "2ce7a1cef23a554c", "8e4eabf3f13745f2", "15fab63c26dd0012", "23a0b8b90703c138", "040cbd856da46580"], "daylight8": ["09c4a0850381c2bc", "0793f813de326890", "038f0672c942894e", "04cf81f7483d5c72", "7e38a4ff5959f515", "249e598921ba7ec3", "4ed3059b1fb35995", "d87bc756625b4210"], "daylight14": ["04cf81f7483d5c72", "149b9d99173a9862", "09c4a0850381c2bc", "249e598921ba7ec3", "02b85aaf5e24630e", "141a942ad44d3080", "7e38a4ff5959f515", "4ed3059b1fb35995", "038f0672c942894e", "0febb73bc4cda56e", "0793f813de326890", "d87bc756625b4210", "3d73497b67de2205", "8e4eabf3f13745f2"]}
+const SIDES = [
+  '038f0672c942894e',
+  '04cf81f7483d5c72',
+  '09c4a0850381c2bc',
+  '4ed3059b1fb35995',
+  '0793f813de326890',
+  '7e38a4ff5959f515',
+  '249e598921ba7ec3',
+  '0febb73bc4cda56e',
+  '4f7930bdc1214e9e',
+  '16315ea0ef47c830',
+  '149b9d99173a9862',
+  '02b85aaf5e24630e',
+  '15fab63c26dd0012',
+  '7a91971d77e05b20',
+]
+const OF_IDEA = {
+  closer8: [
+    '04cf81f7483d5c72',
+    '7e38a4ff5959f515',
+    '249e598921ba7ec3',
+    '4ed3059b1fb35995',
+    '09c4a0850381c2bc',
+    '038f0672c942894e',
+    '1b150af36d87a735',
+    '04728d00324ff2af',
+  ],
+  closer14: [
+    '149b9d99173a9862',
+    '038f0672c942894e',
+    '09c4a0850381c2bc',
+    '249e598921ba7ec3',
+    '0793f813de326890',
+    '4ed3059b1fb35995',
+    '04cf81f7483d5c72',
+    '7e38a4ff5959f515',
+    '3904e55c56a3169d',
+    '2ce7a1cef23a554c',
+    '8e4eabf3f13745f2',
+    '15fab63c26dd0012',
+    '23a0b8b90703c138',
+    '040cbd856da46580',
+  ],
+  daylight8: [
+    '09c4a0850381c2bc',
+    '0793f813de326890',
+    '038f0672c942894e',
+    '04cf81f7483d5c72',
+    '7e38a4ff5959f515',
+    '249e598921ba7ec3',
+    '4ed3059b1fb35995',
+    'd87bc756625b4210',
+  ],
+  daylight14: [
+    '04cf81f7483d5c72',
+    '149b9d99173a9862',
+    '09c4a0850381c2bc',
+    '249e598921ba7ec3',
+    '02b85aaf5e24630e',
+    '141a942ad44d3080',
+    '7e38a4ff5959f515',
+    '4ed3059b1fb35995',
+    '038f0672c942894e',
+    '0febb73bc4cda56e',
+    '0793f813de326890',
+    'd87bc756625b4210',
+    '3d73497b67de2205',
+    '8e4eabf3f13745f2',
+  ],
+}
 const sides = [
   ['pulse', 'rhythm'],
   ['daylight', 'sunset'],
@@ -197,13 +265,40 @@ const sides = [
 ])
 const ROUNDS = {
   try: [
-    { id: 'after', ref: '0579545e30a680839eff22c1b38a2228e6417d0b', shards: 4, cases: sides },
-    { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 2, cases: sides.slice(2, 6) },
+    {
+      id: 'prints',
+      ref: 'e730fa47ee5758058dee61dbcd4f0bfd20fe28a7',
+      shards: 2,
+      cases: [
+        c('closer-40', 40, 10, S, { words: 'details' }),
+        c('colours-14', 14, 10, ['beach', 'food'], { words: 'colours' }),
+        c('closer-15', 15, 5, ['pets', 'hike'], { words: 'details' }),
+        c('colours-15', 15, 5, ['wedding', 'food'], { words: 'colours' }),
+        ...sides.slice(0, 2),
+      ],
+    },
+    {
+      id: 'fit',
+      ref: 'dbfa811a49966bd8b1a93da1c2f5357df7065609',
+      shards: 2,
+      cases: [
+        c('food-15', 15, 5, ['food', 'night']),
+        c('beach-15', 15, 5, ['beach']),
+        c('mixed-8', 8, 15, S, { shape: 'mixed' }),
+        c('wedding-14', 14, 10, ['wedding'], { people: true }),
+        ...half.slice(0, 2),
+      ],
+    },
   ],
-last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
-  few: [
-    { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
+  last: [
+    {
+      id: 'last',
+      ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b',
+      shards: 1,
+      cases: last.filter((x) => x.name === 'more-14'),
+    },
   ],
+  few: [{ id: 'few', ref: 'work/few-views', shards: 4, cases: few }],
   repairs: [
     ...['main', 'work/titles-clear', 'work/closer-faces'].map((ref) => ({
       id: ref.replace(/.*\//, ''),
