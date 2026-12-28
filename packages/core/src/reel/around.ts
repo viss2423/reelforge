@@ -91,6 +91,15 @@ export const tooWide = (a: Asset): boolean => {
 const canPan = (a: Asset): boolean =>
   (H / a.height! <= SOFT || tooWide(a)) && (H * a.width!) / a.height! >= W * 1.3
 
+/** A panorama: all of it across the canvas is only a thin strip. */
+const isLong = (a: Asset): boolean => a.width! / a.height! >= 1.9
+
+/** How high such a photo is when one goes along it: as its pixels allow, with ground above and below. */
+const longHeight = (a: Asset): number | undefined => {
+  const h = Math.min(H, a.height! * SOFT)
+  return isLong(a) && h >= 0.55 * H ? h : undefined
+}
+
 /** A shot of the photo, seen from here: its layers are parts of all of it, whatever it shows. */
 class Around {
   readonly st: Stage
@@ -113,10 +122,12 @@ class Around {
 
   /** Along a wide photo in full height: to the face of whoever it is of, or across a view. */
   pan(s: Shot, a: Asset, turn: number, from: Us, to: Us): MediaClip | undefined {
-    const wide = (H * a.width!) / a.height!
+    const high = longHeight(a) ?? H
+    const wide = (high * a.width!) / a.height!
     const long = to - from
     // Of one who is there as a whole anyway it would only cut something off.
-    if (!canPan(a) || (isAlive(a) && !tooWide(a)) || long < 900_000) return undefined
+    if (!(canPan(a) || longHeight(a)) || (isAlive(a) && !tooWide(a)) || long < 900_000)
+      return undefined
     const f = a.subject ?? a.read?.subject
     const face = a.subject?.fx ?? 0.5
     /** Where the photo lies with this point of it in the middle. */
@@ -194,7 +205,9 @@ class Around {
     const layers: MediaClip[] = []
     if (kind === 'print') {
       const all = { x: 0, y: 0, w: 1, h: 1 }
-      const part = ratio > 1.1 && !tooWide(a) ? this.below(a, ratio, turn) : undefined
+      // (A strip of somebody, or a small photo, does not fill the canvas alone.)
+      const more = ratio > 1.1 && (!tooWide(a) || isLong(a) || isSmall(a))
+      const part = more ? this.below(a, ratio, turn) : undefined
       if (part) {
         // All of it, and on the beat what it is about, from near.
         const beat = this.st.run.beats.find((b) => b >= from + 250_000) ?? to
@@ -205,6 +218,15 @@ class Around {
           this.put(s, name, all, part.all, from, to, 0.02),
           this.put(s, AROUND.window, part.b, part.near, second, to, 0.02),
         )
+      } else if (isLong(a)) {
+        // As much of it as is high enough to be seen, about what it is of.
+        const { whole } = partsOf(a, 1.2, 640)
+        const w = this.wide(a, whole, 1040)
+        layers.push(this.put(s, AROUND.window, whole, middle(w, w / 1.2), from, to))
+      } else if (isSmall(a)) {
+        // As large as it can be: there is little enough of it.
+        const w = 0.97 * this.wide(a, all, Math.min(W, 1560 * ratio))
+        layers.push(this.put(s, name, all, middle(w, w / ratio), from, to, 0.03))
       } else {
         const { size, y } = LAID[(turn + Math.floor(turn / 3)) % LAID.length]!
         const w = this.wide(a, all, size * Math.min(ratio > 1 ? 1040 : 900, 1360 * ratio))
@@ -271,8 +293,12 @@ class Around {
   }
 }
 
-/** Whether the photo is there in the size of the screen, or nearly. */
-const isSmall = (a: Asset): boolean => coverSize(a.width, a.height).w / a.width! > SOFT
+/** How much it is enlarged in full screen. */
+const enlarged = (a: Asset): number => coverSize(a.width, a.height).w / a.width!
+/** It is not there in the size of the screen, nor nearly. */
+const isSmall = (a: Asset): boolean => enlarged(a) > SOFT
+/** In full screen it is still worth looking at. */
+const CLEAR = 2
 
 /**
  * Lays these forms over some of the shots: over every one that would show a part of a photo that
@@ -287,6 +313,7 @@ export function around(st: Stage, id: ConceptId, seed = 0, alone = false): void 
   let turn = version % 12
   const shown = new Set<string>()
   let bare = 1
+  let pages = 0
   let before = ''
   const keyOf = (s: Shot): string => JSON.stringify([s.clip.assetId, s.clip.crop])
   for (const [i, s] of st.shots.entries()) {
@@ -303,8 +330,12 @@ export function around(st: Stage, id: ConceptId, seed = 0, alone = false): void 
     const wide = tooWide(a) && canPan(a)
     const closes = !!next && i === st.shots.length - 2
     const twin = closes && keyOf(next) === key
+    // After a page the photo has the screen again, unless a head would be cut off.
+    const rest = pages > 0 && !last && !twin && !tooWide(a) && !isLong(a) && enlarged(a) <= CLEAR
     const want =
-      wide || (last ? before === key : again || twin || bare >= (alone ? 1 : 2) || isSmall(a))
+      wide ||
+      isLong(a) ||
+      (last ? before === key : !rest && (again || twin || bare >= (alone ? 1 : 2) || isSmall(a)))
     const first = i === 0
     const may =
       !s.e.overlap && !st.titled(s) && st.free(s.e.start, s.e.end) && s.e.end - s.e.start > 500_000
@@ -312,20 +343,25 @@ export function around(st: Stage, id: ConceptId, seed = 0, alone = false): void 
     if (may && want && (!first || wide || turn % 2 === 0)) {
       // One that is too wide: along it to the face, and in between all of it as a print. (The
       // last one goes along it: not the one before that too.)
-      const order = wide
-        ? last || (turn % 2 && !(closes && next.clip.assetId === s.clip.assetId))
-          ? (['pan', 'print'] as const)
-          : (['print', 'pan'] as const)
-        : kinds.map((_, k) => kinds[(turn + k) % kinds.length]!)
+      const small: readonly Kind[] = isSmall(a) ? ['print', 'pair'] : []
+      const order = isLong(a)
+        ? (['pan', 'print'] as const)
+        : wide
+          ? last || (turn % 2 && !(closes && next.clip.assetId === s.clip.assetId))
+            ? (['pan', 'print'] as const)
+            : (['print', 'pan'] as const)
+          : [...small, ...kinds.map((_, k) => kinds[(turn + k) % kinds.length]!)]
       for (const kind of order) if (of.lay(s, a, kind, turn)) break
     }
     before = st.touched.has(s.clip.id) ? '' : key
     if (st.touched.has(s.clip.id)) {
       turn++
       bare = 0
+      pages++
       continue
     }
     shown.add(key)
     bare++
+    pages = 0
   }
 }

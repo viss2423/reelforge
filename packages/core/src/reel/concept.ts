@@ -894,6 +894,9 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
 /** The ideas that need no more than views of a photo or two. */
 const FEW: ReadonlySet<ConceptId> = new Set(['chapters', 'colours', 'closer', 'match', 'pulse'])
 
+/** These can be made of any photos: whoever asks for one by name gets it, even if others suit more. */
+const ALWAYS: ReadonlySet<ConceptId> = new Set(['chapters', 'colours', 'closer', 'pulse'])
+
 /** Picture evidence alone, before requests, recent edits and the seed break ties. */
 export function ideaFits(
   reel: ReelRead,
@@ -950,7 +953,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const evenly = (shots: ConceptShot[]): ConceptShot[] =>
     few ? shots.map((x) => ({ ...x, weight: clamp(x.weight, 0.85, 1.3) })) : shots
   return CONCEPT_IDS.flatMap((id) => {
-    const fit = fits[id]
+    const fit = fits[id] ?? (id === named && ALWAYS.has(id) ? FIT_MIN : undefined)
     if (fit === undefined) return []
     const asked = o.words && IDEA_WORDS[id].test(o.words) ? 0.5 : 0
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
