@@ -3,7 +3,7 @@ import type { Job } from '@reelforge/core'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api } from '@/api/index.ts'
+import { api, ApiError } from '@/api/index.ts'
 import { createQueryClient, qk } from '@/api/queries.ts'
 import { ExportDialog } from '@/editor/export/ExportDialog.tsx'
 import { editorStore } from '@/state/editorStore.ts'
@@ -64,6 +64,17 @@ it('starts no second export when the job list was not loaded yet', async () => {
   await waitFor(() => expect(screen.queryByTestId('export-start')).toBeNull())
   expect(start).not.toHaveBeenCalled()
   qc.clear()
+})
+
+it('starts all the same when the app was just being updated', async () => {
+  const jobs = vi
+    .spyOn(api, 'jobs')
+    .mockResolvedValue([])
+    .mockRejectedValueOnce(new ApiError(0, 'Load failed'))
+  open([])
+  fireEvent.click(screen.getByTestId('export-start'))
+  await waitFor(() => expect(start).toHaveBeenCalledOnce(), { timeout: 3000 })
+  expect(jobs).toHaveBeenCalledTimes(2)
 })
 
 it('exports as usual when nothing runs for this reel', async () => {

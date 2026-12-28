@@ -19,6 +19,7 @@
 import { noteIdea } from './ideas.ts'
 import {
   Adjustments,
+  type Crop,
   type Asset,
   type AudioClip,
   type CaptionStyle,
@@ -37,6 +38,7 @@ import {
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { sourceEnds } from './sourceEnds.ts'
 import { focusAt, frameShot, headEnd, isHeadless, isOwnFraming, type Sighting } from './framing.ts'
+import { isView, partOf } from './part.ts'
 import { shareWindows } from './windows.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
@@ -116,6 +118,8 @@ export interface AutoEditMoment {
   score?: number
   /** What this part of a video is about, for framing (a photo has its own analysis). */
   focus?: Focus
+  /** The part of a photo to show, when it is shown more than once (reel/views.ts). */
+  view?: Crop
   /** How the edit's idea wants this shot (reel/concept.ts). */
   direction?: ShotDirection
 }
@@ -352,7 +356,7 @@ const gradeOf = (style: EditStyle, own: Partial<Adjustments> = {}): Adjustments 
 /** Clip properties that carry over from the user's clip of the same asset. */
 const carryOver = (from: MediaClip, to: MediaClip, asset: Asset): void => {
   to.fit = from.fit
-  to.crop = clone(from.crop)
+  if (!isView(from)) to.crop = clone(from.crop)
   to.adjustments = clone(from.adjustments)
   if (from.autoGrade) to.autoGrade = clone(from.autoGrade)
   to.audio = { ...clone(from.audio), fadeIn: 0, fadeOut: 0 }
@@ -465,6 +469,10 @@ export function assembleAutoEdit(
       })
       const tpl = templates.get(asset.id)
       if (tpl) carryOver(tpl, clip, asset)
+      if (m.view) {
+        clip.crop = clone(m.view)
+        clip.view = clone(m.view)
+      }
       // Creative edits move photos with keyframes chosen per shot (below).
       clip.autoMotion = creative
         ? 'none'
@@ -1762,7 +1770,8 @@ function moveShots(
       prev = undefined
       continue
     }
-    const asset = assets[c.assetId]
+    const whole = assets[c.assetId]
+    const asset = whole && isView(c) ? partOf(whole, c.crop) : whole
     // The subject from the host's analysis (or the caller's override) frames every move.
     const f = focusOfAsset(asset, focus)
     let move: PhotoMove
@@ -1770,9 +1779,12 @@ function moveShots(
     if (direction?.frame && c.fit === 'cover') {
       for (const k of ['scale', 'x', 'y'] as const) {
         const value = direction.frame[k]
+        // One of so few photos is up for long: it comes a little nearer all the time.
+        const mid = { scale: 0, x: 540, y: 960 }[k]
+        const end = c.view ? mid + (value - mid) * 1.05 : value
         c.transform[k].keyframes = [
           { t: 0, value, easing: 'linear' },
-          { t: c.duration, value, easing: 'linear' },
+          { t: c.duration, value: Math.round(end * 1000) / 1000, easing: 'linear' },
         ]
       }
       c.transform.scale.value = direction.frame.scale

@@ -7,6 +7,7 @@
  * Engine → store: `time` → playhead with source 'engine' (so it isn't echoed back as a
  * seek); play/pause/ended → `playing`.
  */
+import type { Project } from '@reelforge/core'
 import type { PreviewEngine } from '@/preview/index.ts'
 import type { EditorStoreApi } from '@/state/editorStore.ts'
 import { timelineEnd } from '@/state/selectors.ts'
@@ -33,10 +34,30 @@ export const bindPreviewEngine = (
   if (s0.playing) engine.play()
   opts.onWaiting?.(false)
 
+  /**
+   * What goes on playing after another version of the reel has come from the host: that one is
+   * shown when the reel stands, not in the middle of a song. (Edits made here are seen at once:
+   * they do not change the revision.)
+   */
+  let played: Project | undefined
+
   const unsubStore = store.subscribe((s, prev) => {
     // While a gesture previews its result the override wins; the store project returns
     // when the override is cleared.
     if (s.project && (s.project !== prev.project || s.assets !== prev.assets)) {
+      if (s.project !== prev.project) {
+        const came =
+          s.project.id === prev.project?.id &&
+          s.project.revision !== prev.project.revision &&
+          s.project.tracks !== prev.project.tracks
+        const same = s.project.tracks === prev.project?.tracks
+        if (!came && !same) played = undefined
+        else if (came && s.playing && prev.playing) played ??= prev.project ?? undefined
+      }
+      engine.setProject(previewOverride() ?? played ?? s.project, s.assets)
+    }
+    if (played && s.project && (!s.playing || s.playheadSource === 'user')) {
+      played = undefined
       engine.setProject(previewOverride() ?? s.project, s.assets)
     }
     if (s.playhead !== prev.playhead && s.playheadSource === 'user') engine.seek(s.playhead)
@@ -48,7 +69,7 @@ export const bindPreviewEngine = (
 
   const unsubOverride = subscribePreviewOverride((p) => {
     const s = store.getState()
-    const project = p ?? s.project
+    const project = p ?? played ?? s.project
     if (project) engine.setProject(project, s.assets)
   })
 

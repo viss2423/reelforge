@@ -336,7 +336,7 @@ export const useStartExport = () => {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async (v: { projectId: string; settings: ExportSettings }) =>
-      (await api.jobs({ projectId: v.projectId, active: true })).find((j) =>
+      (await api.patiently(() => api.jobs({ projectId: v.projectId, active: true }))).find((j) =>
         isRunningExport(j, v.projectId),
       ) ?? api.startExport(v.projectId, v.settings),
     onSuccess: (job) => {

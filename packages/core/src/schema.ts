@@ -410,6 +410,11 @@ export const MediaClip = ClipBase.extend({
    * touched the colours and the next run may grade the clip anew.
    */
   autoGrade: Adjustments.optional(),
+  /**
+   * The part of the photo Auto edit chose for this shot, when it shows one photo several times.
+   * While `crop` still equals it nobody has touched it and the next run starts from all of it.
+   */
+  view: Crop.optional(),
 })
 export type MediaClip = z.infer<typeof MediaClip>
 
@@ -872,6 +877,8 @@ export const ReelStatus = z.object({
   eta: z.number().nonnegative().optional(),
   /** It takes longer than such a reel normally does. */
   late: z.boolean().optional(),
+  /** The finished reel is there meanwhile; it only gets clips that came late. */
+  adding: z.boolean().optional(),
   /** Clips that are here, of how many, and the places of the others (also of a finished reel). */
   clips: z
     .object({

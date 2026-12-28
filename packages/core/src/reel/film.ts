@@ -8,6 +8,8 @@ import { z } from 'zod'
 import type { AutoEditMoment } from '../ops/autoedit.ts'
 import type { Asset, Us } from '../schema.ts'
 import { PictureRead, READ_VERSION, readReel, type ReelRead } from './read.ts'
+import { isWhole } from '../ops/part.ts'
+import { seenAs } from './views.ts'
 
 /** Films read before this version are read again (`needsFilm`). */
 export const FILM_VERSION = 1
@@ -89,19 +91,31 @@ export function reelOfParts(
           (o.start === m.start && o !== m && moments.indexOf(o) < moments.indexOf(m))),
     ).length
     const id = k ? `${m.assetId}#${k}` : m.assetId
-    const read = asset.kind === 'video' ? readAt(asset, m.start, m.end) : asset.read
+    const part = seenAs(asset, m.view)
+    const read = asset.kind === 'video' ? readAt(asset, m.start, m.end) : part.read
     real.set(id, m.assetId)
     // Every part of a recording at its own time.
     const taken = asset.taken && new Date(Date.parse(`${asset.taken}Z`) + m.start / 1000)
     shown[id] = {
-      ...asset,
+      ...part,
       id,
       ...(read ? { read } : {}),
       ...(taken && asset.kind === 'video' ? { taken: taken.toISOString().slice(0, 19) } : {}),
     }
     named.push({ ...m, assetId: id })
   }
-  const reel = readReel(Object.values(shown))
-  if (!reel) return undefined
+  const read = readReel(Object.values(shown))
+  if (!read) return undefined
+  // Two views of one photo do not follow each other when there are others.
+  const views = new Set(moments.flatMap((m) => (m.view ? [m.assetId] : [])))
+  const names = [...views]
+  const parts = new Set(named.flatMap((m) => (m.view && !isWhole(m.view) ? [m.assetId] : [])))
+  const reel = {
+    ...read,
+    pictures: read.pictures.map((p) => {
+      const i = names.indexOf(real.get(p.assetId)!)
+      return i < 0 ? p : { ...p, group: -1 - i, ...(parts.has(p.assetId) ? { part: true } : {}) }
+    }),
+  }
   return { reel, moments: named, assets: shown, assetOf: (name) => real.get(name) ?? name }
 }

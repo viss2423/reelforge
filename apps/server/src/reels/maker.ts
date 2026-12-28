@@ -346,6 +346,7 @@ export class ReelMaker {
                   .join(' · ') || 'Ready'
               : 'Not finished',
       progress: run.state === 'ready' ? 1 : working ? (live?.told.progress ?? 0) : 0,
+      ...(working && run.slots.some((s) => s.late) ? { adding: true } : {}),
       ...(working && live ? { eta: live.told.eta, ...(live.told.late ? { late: true } : {}) } : {}),
       clips: {
         there: run.slots.length - missing.length,

@@ -224,6 +224,33 @@ describe('techniques', () => {
     }
   })
 
+  it('the print of the next picture never lies over the face of a large person', () => {
+    const large = (i: number): Partial<Asset> => ({
+      subject: {
+        ...photos(1)[0]!.subject!,
+        x: 0.1,
+        y: 0.2,
+        w: 0.8,
+        h: 0.8,
+        fx: i % 2 ? 0.3 : 0.7,
+        fy: 0.3,
+      },
+    })
+    const { p, assets } = withOnly('inside', photos(6, large), 10, { slots: [4, 4, 3, 3, 3, 3] })
+    expect(layers(p).length).toBeGreaterThan(0)
+    const shots = mainTrackLayout(p)
+    for (const c of layers(p)) {
+      const under = shots.find((e) => e.end === c.start + c.duration)!.clip
+      const a = assets[under.assetId]!
+      const k = Math.max(1080 / a.width!, 1920 / a.height!)
+      const x = 540 + (a.subject!.fx - 0.5) * a.width! * k
+      const y = 960 + (a.subject!.fy - 0.5) * a.height! * k
+      const at = [evaluate(c.transform.x, 400_000), evaluate(c.transform.y, 400_000)] as const
+      const inPrint = Math.abs(at[0] - x) < 1080 * 0.18 && Math.abs(at[1] - y) < 1920 * 0.18
+      expect(inPrint).toBe(false)
+    }
+  })
+
   it('the dive is there for a reel with an idea, and a calm one without stays as it is', () => {
     const images = photos(8)
     const assets = byId(images)

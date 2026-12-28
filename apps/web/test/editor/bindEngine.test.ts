@@ -102,6 +102,44 @@ describe('bindPreviewEngine', () => {
     expect(e.setProject).toHaveBeenCalledTimes(2)
   })
 
+  it('another version from the host waits until the reel stands; an edit made here does not', () => {
+    const e = fakeEngine()
+    bindPreviewEngine(e, store)
+    const shown = () => e.setProject.mock.lastCall![0].name
+    // (Another version: other tracks, saved by somebody else.)
+    const come = (name: string) => {
+      const p = s().project!
+      s().replaceProject({ ...p, name, revision: p.revision + 1, tracks: [...p.tracks] })
+    }
+    come('one')
+    expect(shown()).toBe('one')
+    s().setPlaying(true)
+    e.emit('time', sec(1))
+    come('two')
+    come('three')
+    s().upsertAsset(makeAsset())
+    s().setRevision(s().project!.revision + 1)
+    expect(shown()).toBe('one')
+    // At its end, or at a pause.
+    e.playing = false
+    e.emit('pause', sec(5))
+    e.emit('ended', sec(5))
+    expect(shown()).toBe('three')
+    s().setPlaying(true)
+    e.emit('time', sec(1))
+    come('four')
+    expect(shown()).toBe('three')
+    s().dispatch('Edit', (d) => {
+      d.name = 'mine'
+      d.tracks = [...d.tracks]
+    })
+    expect(shown()).toBe('mine')
+    come('five')
+    expect(shown()).toBe('mine')
+    s().setPlayhead(sec(2))
+    expect(shown()).toBe('five')
+  })
+
   it('seeks on user playhead moves only — engine time is not echoed back', () => {
     const e = fakeEngine()
     bindPreviewEngine(e, store)

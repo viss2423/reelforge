@@ -17,6 +17,8 @@ import {
   assembleAutoEdit,
   beatEnergy,
   distinctSources,
+  inViews,
+  isView,
   editStyle,
   hashSeed,
   keepToPicture,
@@ -43,6 +45,7 @@ import {
   musicFor,
   songWish,
   readReel,
+  REEL_MIN,
   reelOfParts,
   PAPER_WAIT_MS,
   CONCEPT_IDS,
@@ -268,6 +271,12 @@ const FAST_STYLES: ReadonlySet<EditStyleId> = new Set(['energetic', 'hype', 'bea
 /** Most sources the host ranks in one go; the rest are in the reel all the same. */
 const MAX_RANKED = 60
 
+/** The creator chose what is seen of it. */
+const isShaped = (c: MediaClip): boolean =>
+  c.fit !== 'cover' ||
+  !!c.transform.rotation.value ||
+  (!isView(c) && Object.values(c.crop).some(Boolean))
+
 /** What the host ranks: each photo once, each part of a video. */
 const rankable = (clips: readonly MediaClip[]) => {
   const photos = new Set(distinctSources(clips.filter((c) => !isVideo(c))))
@@ -353,6 +362,7 @@ export const buildPlan = (i: PlanInput): AutoEditPlan => ({
     role: m.role,
     ...(m.score !== undefined ? { score: m.score } : {}),
     ...(m.focus ? { focus: m.focus } : {}),
+    ...(m.view ? { view: m.view } : {}),
   })),
   ...(i.look ? { look: true, ...(i.style.filter ? { filter: i.style.filter } : {}) } : {}),
   // Talking footage keeps hard cuts: transitions over speech feel like mistakes.
@@ -881,8 +891,10 @@ export const planAutoEdit = async (
   // What the pictures show decides, unless a format was chosen or the shots are parts of one
   // recording, which has a story of its own.
   const reel = await reelP
+  // One, two or three photos are seen several times each, and need a look at them for that.
+  const few = !videoAssets.length && media.length < REEL_MIN
   const looked =
-    media.length >= 3 && media.every((a) => ctx.store.getState().assets[a.id]?.read?.seen)
+    (few || media.length >= 3) && media.every((a) => ctx.store.getState().assets[a.id]?.read?.seen)
   const seen = (reel || looked) && visualOnly && !o.templateRef && !o.reference && !o.trendHook
   // Such an edit has a title made from the pictures (or none): the copywriter knows less.
   const pictured = seen && !o.topic?.trim() && !choices.preserveOrder
@@ -1032,13 +1044,16 @@ export const planAutoEdit = async (
       }
     }
   }
-  if (seen && selected) {
+  if (seen && complete.length) {
     // The host may have looked through the videos since the start.
     for (const a of media) {
       const { read, film } = ctx.store.getState().assets[a.id] ?? a
       assets[a.id] = { ...assets[a.id]!, ...(read ? { read } : {}), ...(film ? { film } : {}) }
     }
-    const parts = reelOfParts(selected, assets)
+    if (few && !choices.preserveOrder && !clips.some(isShaped))
+      for (const v of complete)
+        v.moments = inViews(v.moments, assets, target, seed) as HighlightMoment[]
+    const parts = reelOfParts(complete[0]!.moments, assets)
     const [now] = ideasOf(p)
     const others = (await othersP).filter((r) => r.id !== p.id).map((r) => r.idea)
     const recent = [...(now ? [now] : []), ...others].flatMap((r) =>
@@ -1077,7 +1092,8 @@ export const planAutoEdit = async (
       // Chosen for what the photos show: a cut-out that comes too late does not change that.
       cut: byHand ? cuts : mine.filter((x) => x.cut).length,
     })
-    if (pictured && choices.concepts) {
+    // (One or two photos do not say what a whole reel would be about.)
+    if (pictured && choices.concepts && !few) {
       choices.titles = titleLook(style)
       // The words are English: nobody who writes in another language gets them.
       choices.english = /^(auto|en)$/.test(o.language)
