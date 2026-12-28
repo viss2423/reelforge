@@ -2,12 +2,12 @@
 name: Inspect reels
 on:
   push:
-    branches: [work/inspector, work/inspector-try]
+    branches: [work/last-inspect]
 concurrency:
   group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
 env:
-  ROUND: ${{ github.ref_name == 'work/inspector-try' && 'try' || 'last' }}
+  ROUND: full
   DATA_KEY: inspect-data-v1
 jobs:
   prepare:
@@ -60,7 +60,7 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      max-parallel: 8
+      max-parallel: 5
       matrix:
         job: ${{ fromJson(needs.prepare.outputs.jobs) }}
     steps:
@@ -81,8 +81,7 @@ jobs:
       - uses: actions/cache/restore@v4
         with: { path: ~/inspect-videos, key: inspect-videos-v1, fail-on-cache-miss: true }
       - run: ln -s ~/inspect-videos ~/inspect/videos
-      - if: matrix.job.plan == 'few' || matrix.job.plan == 'last'
-        run: node tool/inspect/big.mjs ~/inspect/photos
+      - run: node tool/inspect/big.mjs ~/inspect/photos && python tool/inspect/odd.py ~/inspect/photos ~/inspect/data/models/face/yunet.onnx
       - run: pnpm install --frozen-lockfile
         working-directory: app
       - run: (cd tool/inspect && node plan.mjs)
@@ -116,4 +115,5 @@ jobs:
             out/*/project.json
             out/*/assets.json
             out/*/film.mp4
+            out/server.log
           retention-days: 4

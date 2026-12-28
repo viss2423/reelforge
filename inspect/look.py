@@ -354,7 +354,7 @@ for r in rows:
         done.append({**r, 'faults': [dict(kind='no reel', weight=5, text=r['error'])], 'facts': {}}); continue
     try:
         x = Reel(f'{OUT}/{r["name"]}', r); x.look(fonts)
-        kin.setdefault(r['case']['name'], []).append(x)
+        del x.f; x.src = {}; kin.setdefault(r['case']['name'], []).append(x)
         done.append({**r, 'faults': x.faults, 'facts': x.facts})
     except Exception as e: done.append({**r, 'faults': [dict(kind='check broke', weight=0, text=f'{type(e).__name__} {e}')], 'facts': {}})
     q = done[-1]; print(f'{r["name"]}: idea {r.get("idea")}, song {r.get("song")}, made in {r.get("making")} s, saved in {r.get("saving")} s, {json.dumps(q["facts"])}')

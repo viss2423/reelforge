@@ -183,7 +183,56 @@ const half = [
   c('daylight-30', 8, 30, ['wedding', 'pets'], { words: 'sunset', people: true }),
   c('pulse-30', 8, 30, ['wedding', 'beach'], { words: 'rhythm', people: true }),
 ]
+
+/** The round of 28 December: every number with every length, and photos that are difficult. */
+const ids = (kind, n, from = 0) => Array.from({ length: n }, (_, i) => `${kind}-${i + from}`)
+const full = []
+for (const [i, n] of [1, 3, 8, 14, 40].entries())
+  for (const [j, t] of [5, 10, 15, 30, 60].entries())
+    full.push(
+      c(`n${n}-${t}s`, n, t, n > 8 ? [S[(i + j) % 6], S[(i + j + 2) % 6], S[(i + j + 3) % 6]] : [S[(i + j) % 6], S[(i + j + 3) % 6]], {
+        from: n <= 8 ? (j * 2) % 5 : 0,
+        day: j === 3 ? '' : DAYS[(i + j) % 4],
+      }),
+    )
+full.push(
+  c('video-1-5', 0, 5, S, { videos: V.slice(1, 2) }),
+  c('video-2-10', 0, 10, S, { videos: V.slice(0, 2) }),
+  c('video-4-15', 0, 15, S, { videos: V }),
+  c('video-4-30', 0, 30, S, { videos: V }),
+  c('video-2-60', 0, 60, S, { videos: V.slice(0, 2) }),
+  c('both-4-10', 3, 10, ['hike'], { videos: V.slice(0, 1) }),
+  c('both-10-15', 8, 15, ['pets', 'food'], { videos: V.slice(0, 2) }),
+  c('both-14-5', 10, 5, ['hike', 'beach'], { videos: V }),
+  c('both-14-30', 10, 30, ['wedding', 'hike'], { videos: V }),
+  c('dark-8-10', 8, 10, [], { ids: ids('dark', 8) }),
+  c('dark-3-15', 3, 15, [], { ids: ids('dark', 3, 7) }),
+  c('bright-8-10', 8, 10, [], { ids: ids('bright', 8) }),
+  c('bright-3-5', 3, 5, [], { ids: ids('bright', 3, 7) }),
+  c('shot-8-10', 8, 10, [], { ids: ids('shot', 8) }),
+  c('shot-1-5', 1, 5, [], { ids: ids('shot', 1, 1) }),
+  c('shot-3-15', 3, 15, [], { ids: ids('shot', 3, 7) }),
+  c('pano-8-15', 8, 15, [], { ids: ids('pano', 8) }),
+  c('pano-3-5', 3, 5, [], { ids: ids('pano', 3) }),
+  c('pano-1-10', 1, 10, [], { ids: ids('pano', 1, 1) }),
+  c('edge-8-10', 8, 10, [], { ids: ids('edge', 8) }),
+  c('edge-14-15', 14, 15, [], { ids: ids('edge', 14) }),
+  c('odd-14-15', 14, 15, [], { ids: [...ids('edge', 3, 3), ...ids('pano', 3), ...ids('shot', 3), ...ids('dark', 3), ...ids('bright', 2)] }),
+  c('more-3', 3, 10, ['pets', 'food'], { times: 5, more: true }),
+  c('more-8', 8, 10, ['wedding', 'hike'], { times: 5, more: true }),
+  c('more-14', 14, 15, ['beach', 'food'], { times: 5, more: true }),
+  c('more-40', 40, 15, S, { times: 5, more: true }),
+  c('more-both', 6, 10, ['pets', 'beach'], { times: 5, more: true, videos: V.slice(0, 2) }),
+  ...Object.entries(LOOKS).flatMap(([id, words], i) => [
+    c(`${id}-8`, 8, [10, 5, 15][i % 3], [S[i % 6], S[(i + 1) % 6]], { words, day: DAYS[i % 4], from: 1, ...(i % 2 ? { people: true } : {}) }),
+    c(`${id}-14`, 14, [30, 10, 5][i % 3], [S[(i + 3) % 6], S[(i + 4) % 6], S[(i + 5) % 6]], { words, day: DAYS[(i + 1) % 4] }),
+  ]),
+)
+/** Those that take longest first, so that no machine waits for another. */
+const heavy = (x) => (x.target + x.n / 2 + 8) * (x.times ?? 1)
+full.sort((a, b) => heavy(b) - heavy(a))
 const ROUNDS = {
+  full: [{ id: 'full', ref: process.env.APP_REF ?? 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 5, cases: full }],
   try: [
     { id: 'after', ref: '7f8f873994d46f068788029ecc418fe726b46cad', shards: 4, cases: half },
   ],

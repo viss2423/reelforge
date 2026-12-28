@@ -22,7 +22,7 @@ const b = await chromium.launch({
 try {
   const s = await pairing()
   for (const [n, r] of rows.entries()) {
-    if (n % 2 && !r.case.videos) continue
+    if (n % 5) continue
     const file = path.join(out, r.name, 'project.json')
     if (
       r.error ||
