@@ -687,11 +687,8 @@ const mixesFor = (
   beat?: Us,
 ): MixPlan[] => {
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
-  const fits = Object.fromEntries(
-    CONCEPT_IDS.flatMap((id) =>
-      id === 'mix' ? [] : [[id, IDEAS[id].fit(reel, { target, style: 'natural' })]],
-    ),
-  )
+  const single = CONCEPT_IDS.filter((id) => id !== 'mix')
+  const fits = ideaFits(reel, { target, style: 'natural' }, single)
   return planMixes({
     target,
     fits,
@@ -959,6 +956,7 @@ const FEW: ReadonlySet<ConceptId> = new Set(['chapters', 'colours', 'closer', 'm
 export function ideaFits(
   reel: ReelRead,
   o: ConceptRequest,
+  ids: readonly ConceptId[] = CONCEPT_IDS,
 ): Readonly<Partial<Record<ConceptId, number>>> {
   const fits: Partial<Record<ConceptId, number>> = {}
   if (!reel.pictures.length) return fits
@@ -971,7 +969,7 @@ export function ideaFits(
     few && FEW.has(id) && (id !== 'match' || reel.pictures.every((p) => canPin(p.read))) ? 0.45 : 0
   // A pile of one and the same photo looks like a mistake.
   const single = few && new Set(reel.pictures.map((p) => p.group)).size < 2
-  for (const id of CONCEPT_IDS) {
+  for (const id of ids) {
     if (single && id === 'collage') continue
     const fit = Math.max(
       least(id),
