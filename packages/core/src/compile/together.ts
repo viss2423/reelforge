@@ -124,8 +124,14 @@ function under(
     )
     if (!together) break
     members.push({
-      ...{ clip: p.clip, src: p.src, motion: p.motion, x, y, unit },
-      ...{ w: p.base.w * unit, h: p.base.h * unit },
+      clip: p.clip,
+      src: p.src,
+      motion: p.motion,
+      x,
+      y,
+      unit,
+      w: p.base.w * unit,
+      h: p.base.h * unit,
     })
   }
   return members.length ? { members, way } : undefined
@@ -228,8 +234,10 @@ function drawStretch(
   const on = places
     .map((p) => ({
       p,
-      ...{ x0: Math.max(0, p.x0), x1: Math.min(FW, p.x1) },
-      ...{ y0: Math.max(0, p.y0), y1: Math.min(FH, p.y1) },
+      x0: Math.max(0, p.x0),
+      x1: Math.min(FW, p.x1),
+      y0: Math.max(0, p.y0),
+      y1: Math.min(FH, p.y1),
     }))
     .filter((v) => v.x1 > v.x0 && v.y1 > v.y0)
   const visible = on.filter(

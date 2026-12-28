@@ -15,7 +15,12 @@ const layer = (id: string, at: At, more: Record<string, unknown> = {}, off = 0) 
     keyframes: PATH.map((p) => ({ t: p.t, value: get(p), easing: 'linear' })),
   })
   return {
-    ...{ id, type: 'image', assetId: id, start: 0, duration: LONG, fit: 'contain' },
+    id,
+    type: 'image',
+    assetId: id,
+    start: 0,
+    duration: LONG,
+    fit: 'contain',
     transform: {
       x: of((p) => 540 + (at.x - p.x) * p.k + (p.t ? off : 0)),
       y: of((p) => 960 + (at.y - p.y) * p.k),
@@ -49,7 +54,9 @@ describe('Under one camera', () => {
     const { chains, warps } = save(layer('a', under), layer('b', photo), layer('c', print))
     // The last few frames are too short for a third layout and join the second.
     expect(warps).toBe(2)
-    for (const c of chains) if (c.includes('overlay=')) expect(c).toContain('eval=init')
+    const overlays = chains.filter((c) => c.includes('overlay='))
+    expect(overlays.length).toBeGreaterThan(0)
+    for (const c of overlays) expect(c).toContain('eval=init')
     // Held after they are laid on each other, not before.
     expect(chains.filter((c) => c.includes('loop=loop='))).toHaveLength(warps)
   })

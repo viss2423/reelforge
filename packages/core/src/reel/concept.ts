@@ -724,7 +724,8 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   match: 0,
   pulse: 0.05,
   collage: 0,
-  zoom: 0,
+  // Like chapters, a zoom works with nearly every set. Prefer a look supported by the photos.
+  zoom: 0.2,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
 const AGAIN = 3

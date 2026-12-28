@@ -29,7 +29,12 @@ const layer = (id: string, type: string, at: { x: number; y: number; w: number }
     keyframes: PATH.map((p) => ({ t: p.t, value: get(p), easing: 'linear' })),
   })
   return {
-    ...{ id: `l-${id}`, type, assetId: id, start: 0, duration: LONG, fit: 'contain' },
+    id: `l-${id}`,
+    type,
+    assetId: id,
+    start: 0,
+    duration: LONG,
+    fit: 'contain',
     border: { width: 16, color: '#FFFFFF' },
     transform: {
       x: of((p) => W / 2 + (at.x - p.x) * p.k),
@@ -54,7 +59,9 @@ it.skipIf(!ffmpegAvailable()).each(['image', 'video'] as const)(
             ' ',
           ),
           meta: {
-            ...{ width: 600, height: 800, hasVideo: true },
+            width: 600,
+            height: 800,
+            hasVideo: true,
             ...(of === 'image' ? { mime: 'image/jpeg' } : { duration: 2_000_000, fps: 30 }),
           },
         })
