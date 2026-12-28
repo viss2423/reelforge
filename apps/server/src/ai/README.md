@@ -397,8 +397,8 @@ model only colour and light are stored, and Auto edit works as it did before.
 
 `packages/core/src/reel/concept.ts` turns the reads of a reel into the idea of an edit: order,
 rhythm, movement, cuts and a grade per picture. `title.ts` beside it makes the small title such
-an edit may open with ("beach until sunset"), in English only, from the same reads; where they
-support none there is none. The language model was tried for it with the reads as facts: it
+an edit may open with: only what the pictures do not show anyway ("the wedding", the date of a
+trip), else none. The language model was tried for it with the reads as facts: it
 returned lists ("neon, lights") and inventions at about 15 s per answer, so it is not asked.
 
 ### What a video shows
