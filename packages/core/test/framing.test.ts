@@ -162,6 +162,55 @@ describe('subject-aware photo motion', () => {
     expect(end * s.h * h).toBeLessThanOrEqual(H * 1.01)
   })
 
+  it('takes nobody further over an edge than when the photo stands still, with any move', () => {
+    const cases = [
+      // Four people across a wide photo: more than an upright screen shows of it.
+      { w: 1024, h: 674, s: subject({ x: 0.09, y: 0.06, w: 0.67, h: 0.43, fx: 0.42, fy: 0.23 }) },
+      // Two who just fill an upright one, and two at its edges.
+      { w: 768, h: 1024, s: subject({ x: 0.06, y: 0.03, w: 0.9, h: 0.49, fx: 0.51, fy: 0.23 }) },
+      { w: 3024, h: 4032, s: subject({ x: 0.13, y: 0.3, w: 0.74, h: 0.3, fx: 0.5, fy: 0.4 }) },
+      // One at the side.
+      { w: 4032, h: 3024, s: subject({ x: 0.85, y: 0.13, w: 0.15, h: 0.3, fx: 0.93, fy: 0.25 }) },
+    ]
+    for (const [n, c] of cases.entries())
+      for (const move of moves)
+        for (const o of [{}, { base: 1.2 }, { punchAt: 1.5 * SEC }]) {
+          const on = (move: PhotoMove, more: { base?: number; punchAt?: number }) =>
+            photoMotion({
+              move,
+              lockFocus: true,
+              duration: 3 * SEC,
+              width: c.w,
+              height: c.h,
+              focus: subjectFocus(c.s)!,
+              zoom: 0.12,
+              travel: 300,
+              easing: 'linear',
+              ...more,
+            })
+          const { w, h } = coverSize(c.w, c.h)
+          const over = (m: ReturnType<typeof on>, t: number): number[] => {
+            const s = evaluate({ value: 1, keyframes: m.scale }, t)
+            const x = evaluate({ value: 540, keyframes: m.x }, t)
+            const y = evaluate({ value: 960, keyframes: m.y }, t)
+            return [
+              -(x + (c.s.x - 0.5) * w * s),
+              x + (c.s.x + c.s.w - 0.5) * w * s - W,
+              -(y + (c.s.y - 0.5) * h * s),
+            ].map((v) => Math.max(0, v))
+          }
+          const rest = over(on('still', {}), 0)
+          const m = on(move, o)
+          for (let i = 0; i <= 12; i++)
+            for (const [side, v] of over(m, (3 * SEC * i) / 12).entries())
+              expect(v, `${n} ${move} ${JSON.stringify(o)} ${side}`).toBeLessThan(rest[side]! + 26)
+          // Another move or a smaller one, but not none.
+          const ends = [m.scale, m.x, m.y].map((k) => Math.abs(k.at(-1)!.value - k[0]!.value))
+          const way = Math.max(ends[0]! * 540, ends[1]!, ends[2]!)
+          expect(way > 9 || move === 'still', `${n} ${move} ${way}`).toBe(true)
+        }
+  })
+
   it('weak saliency only nudges toward the subject', () => {
     const f = subjectFocus(subject({ source: 'saliency', faces: 0, confidence: 0.1, fx: 0.9 }))!
     expect(f.box).toBeUndefined()
