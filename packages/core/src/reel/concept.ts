@@ -1083,6 +1083,16 @@ function moveOf(
   }
 }
 
+/** A photo that fills the screen for longer than this and does not move looks frozen. */
+const FROZEN: Us = 1.8 * SEC
+
+/** Its own slow move, and not once more the one the camera made last. */
+const slowly = (own: PhotoMove, before: readonly PhotoMove[]): PhotoMove => {
+  const last = before.findLast((m) => m !== 'still')
+  if (own !== last && own !== 'still') return own
+  return before.findLast((m) => m === 'in' || m === 'out') === 'in' ? 'out' : 'in'
+}
+
 /** Shorter shots than this on average leave no time for a move each: the camera runs on instead. */
 const RUSH: Us = 0.5 * SEC
 /** What one run of shots zooms in all. */
@@ -1291,7 +1301,7 @@ export function applyConcept(
     const wanted = moveOf(concept, i, read, asset, each, moves)
     // The same move twice running is a habit, unless going closer is the whole idea.
     const zoomed = moves.findLast((m) => m === 'in' || m === 'out')
-    const move =
+    const quick =
       concept.id === 'closer'
         ? wanted
         : wanted === moves.at(-1)
@@ -1299,6 +1309,11 @@ export function applyConcept(
           : wanted === 'in' && zoomed === 'in' && shot.part === 'build'
             ? 'out'
             : wanted
+    // (On the pages made by hand it is the paper that moves.)
+    const move =
+      quick === 'still' && length > FROZEN && concept.id !== 'collage'
+        ? slowly(ownMove(read, asset), moves)
+        : quick
     moves.push(move)
     const before = concept.shots[i - 1]
     // A dissolve says that time has passed; anywhere else the cut is hard.

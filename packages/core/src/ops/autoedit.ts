@@ -1779,9 +1779,9 @@ function moveShots(
     if (direction?.frame && c.fit === 'cover') {
       for (const k of ['scale', 'x', 'y'] as const) {
         const value = direction.frame[k]
-        // One of so few photos is up for long: it comes a little nearer all the time.
+        // One that is up for long comes a little nearer all the time.
         const mid = { scale: 0, x: 540, y: 960 }[k]
-        const end = c.view ? mid + (value - mid) * 1.05 : value
+        const end = c.view || c.duration > 1.8 * SEC ? mid + (value - mid) * 1.05 : value
         c.transform[k].keyframes = [
           { t: 0, value, easing: 'linear' },
           { t: c.duration, value: Math.round(end * 1000) / 1000, easing: 'linear' },
