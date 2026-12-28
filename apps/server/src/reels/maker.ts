@@ -58,7 +58,7 @@ import type { EventBus } from '../jobs/events.ts'
 import { DEFAULT_CONCURRENCY, type JobQueue } from '../jobs/queue.ts'
 import { findParakeet } from '../ai/transcribe/parakeet.ts'
 import { CUT_AHEAD } from '../media/jobs.ts'
-import { ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
+import { CUTS_WAIT_MS, ENOUGH_CUT, papersFor } from '../media/paper/all.ts'
 import { piecesOf, sheets } from '../media/paper/index.ts'
 import type { AppLogger } from '../logger.ts'
 import { musicServiceFor } from '../music/index.ts'
@@ -268,6 +268,8 @@ interface Live {
   beside: Partial<Record<Beside, { from: number; to?: number; size: number }>>
   /** Ends the making of paper. */
   paper: AbortController
+  /** The clearest photos were not cut out first: a handmade edit then waits so much longer. */
+  owed: number
   song?: string
   /** The edit only waits for one of those. */
   waiting: boolean
@@ -794,6 +796,7 @@ export class ReelMaker {
       message: run.edited ? 'Finishing' : 'Looking at your clips',
       beside: {},
       paper: new AbortController(),
+      owed: 0,
       waiting: false,
       countdown: new Countdown(),
       told: { eta: 0, late: false, progress: 0 },
@@ -1010,7 +1013,7 @@ export class ReelMaker {
     // The clock runs on whatever else is quick at the moment.
     const pace = Math.max(1, this.timings.pace())
     const left = pace * this.timings.left('paper', size, past / pace)
-    return Math.max(0, Math.min(left, PAPER_WAIT_MS - past))
+    return Math.max(0, Math.min(left, PAPER_WAIT_MS + live.owed - past))
   }
 
   /** The pieces a handmade edit would still have to wait for. */
@@ -1282,6 +1285,9 @@ export class ReelMaker {
     const p = (run.adding && this.#made(run)?.before) || store.getProject(run.projectId)
     if (!p) return
     const h = await this.#load()
+    const live = this.#live.get(run.projectId)
+    const first = this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS
+    if (live) live.owed = 0
     this.#print(run)
     if (cutsAnything(paths)) {
       const busy = new Set(this.#jobsOf(run, CUTS).map((j) => j.assetId))
@@ -1296,12 +1302,14 @@ export class ReelMaker {
         !wantsHandmade(run.options.words) &&
         assets.filter((a) => a.matte?.status === 'ready').length >= ENOUGH_AHEAD &&
         (!canCutOut(assets[0]?.subject) || has(assets[0]!))
+      const clearest = h.worthCutting(assets).filter((id) => !busy.has(id))
+      // Which look is the best is only known later. A handmade one gets that time then.
+      if (enough && live && clearest.length > 0) live.owed = first
       if (!enough)
-        for (const assetId of h.worthCutting(assets))
-          if (!busy.has(assetId))
-            queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
+        for (const assetId of clearest)
+          queue.enqueue('matte', { assetId, model: 'auto' }, { assetId, priority: 45 })
     }
-    await this.#quiet(run.projectId, CUTS, ctx.signal, this.#d.waits?.cutOuts ?? CUT_OUTS_WAIT_MS)
+    await this.#quiet(run.projectId, CUTS, ctx.signal, first)
   }
 
   /** Runs the app's edit on the project; false when the creator has reworked it. */
@@ -1364,6 +1372,7 @@ export class ReelMaker {
             {
               ...o,
               patient: true,
+              paperMs: PAPER_WAIT_MS + (this.#live.get(id)?.owed ?? 0),
               language: spokenLanguage(project),
               llm: this.#d.llm?.() ?? llmStatus(paths).installed,
               ...(noSong ? { autoMusic: false } : {}),
@@ -1465,7 +1474,7 @@ export class ReelMaker {
             ffmpeg: tools.ffmpeg,
             onMade: (asset) => bus.emit({ type: 'asset', asset }),
             warn: (err) => log.warn({ err }, 'no paper'),
-            waitMs: this.#d.waits?.paper,
+            waitMs: (this.#d.waits?.paper ?? CUTS_WAIT_MS) + (this.#live.get(id)?.owed ?? 0),
           },
           assetIds,
         )

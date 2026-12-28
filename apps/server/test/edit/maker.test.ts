@@ -695,6 +695,49 @@ it('a handmade reel with a video gives its cut-outs all their time, from when th
   expect(done - asked).toBeGreaterThanOrEqual(2_900)
 })
 
+it('a handmade reel nobody asked for has as many cut-outs as if the clearest had been made first', async () => {
+  const matte: JobDefinition = {
+    kind: 'matte',
+    resource: 'ai',
+    defaultPriority: 0,
+    handler: async (ctx) => {
+      await new Promise((r) => setTimeout(r, 3_000))
+      if (!ctx.signal.aborted) isCut(ctx.job.assetId!)
+    },
+  }
+  await host({ definitions: [matte] })
+  await cutOut()
+  // The number of a reel decides between looks that suit it equally: here for the handmade one.
+  const p = { ...createProject({ name: 'Reel' }), id: 'reel-2525' }
+  h.store.saveProject(p, 0)
+  const ids = seenPhotos(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'])
+  for (const id of ids) {
+    const { subject, ...photo } = h.store.getAsset(id)!
+    const confidence = id === 'd' || id === 'e' ? 0.99 : 0.95
+    // The opening one cannot be cut out: two others are enough to begin.
+    const cuts = id !== 'a' && { subject: { ...subject!, confidence } }
+    h.store.putAsset({ ...photo, ...cuts, read: known })
+  }
+  isCut('b')
+  isCut('c')
+  const done: number[] = []
+  const said = new Set<string>()
+  h.bus.subscribe((e) => {
+    if (e.type !== 'reel') return
+    said.add(e.reel.message ?? '')
+    if (e.reel.message === 'Finishing')
+      done.push(ids.filter((id) => h.store.getAsset(id)!.matte?.status === 'ready').length)
+  })
+  await make(
+    p.id,
+    ids.map((assetId) => ({ assetId })),
+  )
+  await vi.waitFor(() => expect(state(p.id)).toBe('ready'), 40_000)
+  expect([...said]).toContain('Cutting out your photos')
+  // Six of 3 s each: more than the 15 s there are for the last ones.
+  expect(done[0]).toBe(8)
+}, 60_000)
+
 it('made again, it begins only when the cut-outs of the version before are done', async () => {
   const matte = heldJob('matte', 'ai')
   const waits = { cutOuts: 20 }

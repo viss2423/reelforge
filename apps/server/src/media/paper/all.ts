@@ -9,7 +9,7 @@ import { piecesOf, sheets, type PaperDeps } from './index.ts'
 /** Cut-outs a handmade reel has enough with. */
 export const ENOUGH_CUT = 10
 /** How long they are waited for. */
-const CUTS_WAIT_MS = 15_000
+export const CUTS_WAIT_MS = 15_000
 
 export interface PapersDeps extends PaperDeps {
   store: PaperDeps['store'] & Pick<Store, 'listJobs'>
