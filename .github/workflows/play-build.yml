@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: base, ref: e9c178c07ebb60e07c645c48b73f9dd0a50a636d, args: '' }
-          - { name: trace, ref: e9c178c07ebb60e07c645c48b73f9dd0a50a636d, args: '--minify false' }
+          - { name: base, ref: e145261980ef074af4f8c2b46a4be070a1ce8539, args: '' }
+          - { name: trace, ref: e145261980ef074af4f8c2b46a4be070a1ce8539, args: '--minify false' }
           - { name: worker, ref: work/play-worker, args: '' }
           - { name: warm, ref: work/play-even, args: '' }
     steps:
