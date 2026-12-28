@@ -185,20 +185,22 @@ const half = [
 ]
 /** People at the sides of their photos: who is cut off, before and after. */
 const SIDES = ["038f0672c942894e", "04cf81f7483d5c72", "09c4a0850381c2bc", "4ed3059b1fb35995", "0793f813de326890", "7e38a4ff5959f515", "249e598921ba7ec3", "0febb73bc4cda56e", "4f7930bdc1214e9e", "16315ea0ef47c830", "149b9d99173a9862", "02b85aaf5e24630e", "15fab63c26dd0012", "7a91971d77e05b20"]
+const OF_IDEA = {"closer8": ["04cf81f7483d5c72", "7e38a4ff5959f515", "249e598921ba7ec3", "4ed3059b1fb35995", "09c4a0850381c2bc", "038f0672c942894e", "1b150af36d87a735", "04728d00324ff2af"], "closer14": ["149b9d99173a9862", "038f0672c942894e", "09c4a0850381c2bc", "249e598921ba7ec3", "0793f813de326890", "4ed3059b1fb35995", "04cf81f7483d5c72", "7e38a4ff5959f515", "3904e55c56a3169d", "2ce7a1cef23a554c", "8e4eabf3f13745f2", "15fab63c26dd0012", "23a0b8b90703c138", "040cbd856da46580"], "daylight8": ["09c4a0850381c2bc", "0793f813de326890", "038f0672c942894e", "04cf81f7483d5c72", "7e38a4ff5959f515", "249e598921ba7ec3", "4ed3059b1fb35995", "d87bc756625b4210"], "daylight14": ["04cf81f7483d5c72", "149b9d99173a9862", "09c4a0850381c2bc", "249e598921ba7ec3", "02b85aaf5e24630e", "141a942ad44d3080", "7e38a4ff5959f515", "4ed3059b1fb35995", "038f0672c942894e", "0febb73bc4cda56e", "0793f813de326890", "d87bc756625b4210", "3d73497b67de2205", "8e4eabf3f13745f2"]}
 const sides = [
   ['pulse', 'rhythm'],
   ['daylight', 'sunset'],
   ['closer', 'details'],
   ['chapters', 'the story of our day'],
 ].flatMap(([id, words]) => [
-  c(`${id}-8`, 8, 30, [], { ids: SIDES.slice(0, 8), words }),
-  c(`${id}-14`, 14, 10, [], { ids: SIDES, words }),
+  c(`${id}-8`, 8, 30, [], { ids: OF_IDEA[id + 8] ?? SIDES.slice(0, 8), words }),
+  c(`${id}-14`, 14, 10, [], { ids: OF_IDEA[id + 14] ?? SIDES, words }),
 ])
 const ROUNDS = {
   try: [
-    { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 4, cases: sides },
+    { id: 'after', ref: '0579545e30a680839eff22c1b38a2228e6417d0b', shards: 4, cases: sides },
+    { id: 'before', ref: 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 2, cases: sides.slice(2, 6) },
   ],
-  last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
+last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
   ],
