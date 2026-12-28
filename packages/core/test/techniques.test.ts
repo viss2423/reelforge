@@ -243,6 +243,21 @@ describe('techniques', () => {
     expect(withOnly('depth', photos(5, pair), 10, o).used).toEqual([])
   })
 
+  it('two steps closer and one spot for all are not for a group as wide as the screen', () => {
+    const group = (): Partial<Asset> => ({
+      width: 3024,
+      height: 4032,
+      subject: { ...photos(1)[0]!.subject!, x: 0.1, y: 0.3, w: 0.74, h: 0.3, fx: 0.5, fy: 0.4 },
+    })
+    const one = (): Partial<Asset> => ({
+      ...group(),
+      subject: { ...photos(1)[0]!.subject!, x: 0.35, y: 0.3, w: 0.3, h: 0.3, fx: 0.5, fy: 0.4 },
+    })
+    const o = { slots: [4, 4, 4, 4, 4] }
+    expect(withOnly('closer', photos(5, one), 10, o).used).toEqual(['closer'])
+    expect(withOnly('closer', photos(5, group), 10, o).used).toEqual([])
+  })
+
   it('the print of the next picture never lies over the face of a large person', () => {
     const large = (i: number): Partial<Asset> => ({
       subject: {
