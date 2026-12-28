@@ -78,8 +78,9 @@ it.skipIf(!ffmpegAvailable()).each(['image', 'video'] as const)(
         }).ctx,
       )
       for (const n of [0, 4, 9, 14, 23]) {
+        // frameAt seeks to milliseconds. Rounding up would skip frame 14 (466.67 ms).
         // oxlint-disable-next-line no-await-in-loop -- one frame after the other
-        const frame = await frameAt(file, n / 30, W, H)
+        const frame = await frameAt(file, Math.floor((n * 1000) / 30) / 1000, W, H)
         const boxes = project.tracks.slice(1).map((track) => {
           const c = track.clips[0] as MediaClip
           const [x, y, s] = (['x', 'y', 'scale'] as const).map((k) =>

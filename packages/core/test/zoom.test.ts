@@ -249,9 +249,6 @@ it('stops on an upright one when there is any', () => {
   }
 })
 
-const print = (i: number): string =>
-  btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === i ? 100 : 3))))
-
 it('holds another moment in the middle than it begins and ends with', () => {
   const best = ['p3', 'p9', 'p15']
   for (const take of [0, 1, 2, 3, 4]) {
@@ -305,6 +302,7 @@ describe('Over some shots in a row, with other looks before and after', () => {
     expect(all.every((c) => own.has(c.assetId))).toBe(true)
     for (const [t, s] of [
       [from, part[0]!],
+      [to - Math.ceil(SEC / st.fps), part.at(-1)!],
       [to - 1000, part.at(-1)!],
     ] as const) {
       const top = at(p, t).findLast((c) => {

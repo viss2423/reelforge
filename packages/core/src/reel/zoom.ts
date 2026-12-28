@@ -54,7 +54,7 @@ export function zoom(
 ): void {
   const { assets } = st.run
   const n = shots.length
-  if (!n) return
+  if (n < 2) return
   const rng = seededRng(seed + 1)
   /** It can have all of the canvas and still show whoever it is of. */
   const fits = (s: Shot): boolean =>
@@ -240,23 +240,27 @@ export function zoom(
       const c = st.layer(photo, RUNS.zoom, start, end)
       c.fit = 'contain'
       c.border = { width: EDGE, color: '#FFFFFF' }
-      layers.push(c)
       const poses = path.map(({ t, cam }) => ({ t, pose: seenFrom(cam, photo, x.at) }))
       // Nothing lies on the one that is looked at alone: a print goes off to the nearer side.
-      if (alone(i) && x.rank > 0 && long - landed > OFF + 200_000) {
-        const go = landed + 80_000
-        const rest = poses.findLast((q) => q.t <= landed)!.pose
-        const stays = poses.filter((q) => q.t <= landed)
+      const closingRun = i === n - 1 && n < st.shots.length
+      if (alone(i) && x.rank > 0 && (closingRun || long - landed > OFF + 200_000)) {
+        // Before another look, leave the last displayed frame clear even on a short shot.
+        const gone = Math.min(landed + 80_000 + OFF, long - Math.ceil(1e6 / st.fps))
+        if (gone <= 0) continue
+        const go = Math.max(gone - OFF, Math.min(landed + 80_000, Math.floor(gone * 0.7)))
+        const rest = poses.findLast((q) => q.t <= Math.min(go, landed))!.pose
+        const half = (Math.min(W, H / shapeOf(photo)) * rest.s) / 2 + EDGE
         setPoses(c, [
-          ...stays,
+          ...poses.filter((q) => q.t <= landed && q.t < go),
           { t: go, pose: rest },
           {
-            t: go + OFF,
-            pose: { ...rest, x: rest.x < W / 2 ? -W * 0.4 : W * 1.4 },
+            t: gone,
+            pose: { ...rest, x: rest.x < W / 2 ? -half : W + half },
             easing: 'easeIn',
           },
         ])
       } else setPoses(c, poses)
+      layers.push(c)
     }
     s.clip.motionOrigin = clone(st.run.origin)
     st.lay(layers, s)

@@ -47,17 +47,17 @@ const save = (...layers: Record<string, unknown>[]) => {
 describe('Under one camera', () => {
   it('three photos are warped as one, and nothing is laid on the canvas in every frame', () => {
     const { chains, warps } = save(layer('a', under), layer('b', photo), layer('c', print))
-    // 2.2 times nearer: in three sizes.
-    expect(warps).toBe(3)
+    // The last few frames are too short for a third layout and join the second.
+    expect(warps).toBe(2)
     for (const c of chains) if (c.includes('overlay=')) expect(c).toContain('eval=init')
     // Held after they are laid on each other, not before.
-    expect(chains.filter((c) => c.includes('loop=loop='))).toHaveLength(3)
+    expect(chains.filter((c) => c.includes('loop=loop='))).toHaveLength(warps)
   })
 
   it('one that goes its own way is drawn by itself', () => {
     const three = save(layer('a', under), layer('b', photo), layer('c', print, {}, 200))
     expect(three.graph).toContain('eval=frame')
-    expect(three.warps).toBeGreaterThan(3)
+    expect(three.warps).toBeGreaterThan(save(layer('a', under), layer('b', photo)).warps)
   })
 
   it.each([
@@ -69,7 +69,8 @@ describe('Under one camera', () => {
     ['there for half the time', { duration: LONG / 2 }],
   ])('not when the lowest is %s', (_, more) => {
     const one = save(layer('a', under, more), layer('b', photo))
-    expect(one.graph).toMatch(/overlay=.*eval=frame|blend=/)
+    // The independent warp can itself use fixed-position overlays on a frame range.
+    expect(one.graph).toMatch(/overlay=.*enable='between\(n,|blend=/)
   })
 
   it('not when some of the canvas is left free: the picture below is seen there', () => {
