@@ -124,6 +124,11 @@ export class FfmpegStalledError extends FfmpegError {
   }
 }
 
+/** A retry on another encoder cannot make room on the output disk. */
+export const isDiskFull = (err: unknown): boolean =>
+  (typeof err === 'object' && err !== null && 'code' in err && err.code === 'ENOSPC') ||
+  (err instanceof FfmpegError && /No space left on device/i.test(err.stderr))
+
 /** The run was cancelled through its AbortSignal. */
 export class FfmpegAbortError extends Error {
   constructor() {
