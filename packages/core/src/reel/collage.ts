@@ -44,7 +44,6 @@ import {
   sheetsOf,
   type PaperPieces,
   type PaperSheet,
-  WALL,
 } from './paper.ts'
 import { FOOD, hueGap, hueOf, LIVING, sameScene, SETTINGS, signature } from './read.ts'
 import { filling, FULL, type Shot, type Stage } from './signatures.ts'
@@ -107,15 +106,16 @@ const byHand = (c: MediaClip, a: Asset, spot: Spot, by: From, rng: Rng, fps: num
     first: number,
     there: number,
     to = 0,
+    round = r1,
   ): void => {
-    const keys = landOn(first, there, land, way, to)
+    const keys = landOn(first, there, land, way, to, round)
     p.value = keys[0]!.value
     p.keyframes = keys.length > 1 ? keys : []
   }
   lie(t.x, r1(spot.x + off.x), r1(spot.x), on.x)
   lie(t.y, r1(spot.y + off.y), r1(spot.y), on.y)
   // Size and turn change on the way only.
-  lie(t.scale, r4(k * size), r4(k))
+  lie(t.scale, k * size, k, 0, r4)
   lie(t.rotation, r1(spot.turn + turn * side), r1(spot.turn))
 }
 
@@ -428,10 +428,17 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
         // The one before it stays where it is, so that each is up for twice as long.
         const was = quick?.e.index === s.e.index - 1 ? quick : undefined
         const up: boolean = was ? !high : true
+        // Both go on the same way, and the one that stays from where it was.
+        const go = (0.04 * long) / 1000
         for (const [x, top] of [...(was ? ([[was, high]] as const) : []), [s, up] as const]) {
           const a = own(x)!.torn!
           const c = lay(x, a, s, { x: W / 2, y: top ? 500 : 1420, w: 1130, turn: 0 }, 'there')
-          for (const v of [c.transform.x, c.transform.y]) v.keyframes = []
+          const from = W / 2 + (x === s ? -go : 0)
+          c.transform.x = {
+            value: r1(from),
+            keyframes: [key(0, r1(from)), key(long, r1(from + go))],
+          }
+          c.transform.y.keyframes = []
           layers.push(c)
         }
         layers[0]!.backdrop = PAPER_COLOURS[sheet]

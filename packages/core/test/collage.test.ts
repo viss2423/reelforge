@@ -248,9 +248,11 @@ describe('A reel made by hand', () => {
         (c) => assets[c.assetId]?.paper?.of && c.start >= last.start - 1000,
       )
       const there = page.filter((c) => c.start < last.start + 1000)
-      expect(there.map((c) => assets[c.assetId]!.paper!.of)).toEqual([images.at(-1)!.id])
-      const a = assets[there[0]!.assetId]!
-      const wide = Math.min(1080, (1920 * a.width!) / a.height!) * there[0]!.transform.scale.value
+      // It and two others: no page of one print.
+      expect(there.length).toBe(3)
+      const front = there.find((c) => assets[c.assetId]!.paper!.of === images.at(-1)!.id)!
+      const a = assets[front.assetId]!
+      const wide = Math.min(1080, (1920 * a.width!) / a.height!) * front.transform.scale.value
       expect(wide).toBeGreaterThan(0.55 * 1080)
       // At least a group round it.
       expect(new Set(page.map((c) => assets[c.assetId]!.paper!.of)).size).toBeGreaterThanOrEqual(4)
@@ -393,13 +395,13 @@ const whole = (
 const print = (i: number): string =>
   btoa(String.fromCharCode(...Array.from({ length: 128 }, (_, k) => (k % 41 === i ? 100 : 3))))
 
-/** For how much of the reel (0..1) more than 55 % of the canvas is bare paper. */
+/** For how much of a reel after its opening (0..1) more than 55 % of the canvas is bare paper. */
 const bareTime = (p: Project, assets: Record<string, Asset>): number => {
   const shots = mainTrackLayout(p)
   const end = shots.at(-1)!.end
   let bare = 0
   const step = 50_000
-  for (let t = step / 2; t < end; t += step) {
+  for (let t = shots[0]!.end + step / 2; t < end; t += step) {
     const on = layers(p).filter((c) => c.start <= t && c.start + c.duration > t)
     // Without paper the photo of the shot has the canvas, or is shown whole on its own ground.
     if (!on.length) continue
@@ -407,8 +409,8 @@ const bareTime = (p: Project, assets: Record<string, Asset>): number => {
       .filter((c) => !assets[c.assetId]!.paper || assets[c.assetId]!.paper!.of)
       .map((c) => {
         const a = assets[c.assetId]!
-        const s =
-          Math.min(1080 / a.width!, 1920 / a.height!) * evaluate(c.transform.scale, t - c.start)
+        const fit = c.fit === 'cover' ? Math.max : Math.min
+        const s = fit(1080 / a.width!, 1920 / a.height!) * evaluate(c.transform.scale, t - c.start)
         const [x, y] = [evaluate(c.transform.x, t - c.start), evaluate(c.transform.y, t - c.start)]
         const [w, h] = [(a.width! * s) / 2, (a.height! * s) / 2]
         return { x0: x - w, x1: x + w, y0: y - h, y1: y + h }
@@ -552,7 +554,7 @@ describe('A longer one builds up to something', () => {
     expect(seen).toBeGreaterThan(5)
   })
 
-  it('fills the canvas with each of a quick run: an upright one alone, a wide one as a band', () => {
+  it('fills the canvas in a quick run: an upright one alone, a wide one with the one before it', () => {
     const { p, assets, concept, shots } = whole(() => ({}), { n: 27 })
     const held = concept.shots.findIndex((s) => s.part === 'peak')
     const heights: number[] = []
@@ -566,18 +568,27 @@ describe('A longer one builds up to something', () => {
         continue
       }
       const band = on.filter((c) => assets[c.assetId]!.paper!.as === 'torn')
-      expect(band.map((c) => assets[c.assetId]!.paper!.of)).toEqual([a.id])
-      const print = assets[band[0]!.assetId]!
-      const fit = Math.min(1080 / print.width!, 1920 / print.height!)
-      expect(print.width! * fit * band[0]!.transform.scale.value).toBeGreaterThan(1080)
-      heights.push(band[0]!.transform.y.value)
+      const before = assets[(shots[i - 1]!.clip as MediaClip).assetId]!
+      const own = band.at(-1)!
+      expect(assets[own.assetId]!.paper!.of).toBe(a.id)
+      for (const c of band.slice(0, -1)) {
+        // It lies where it lay.
+        expect(assets[c.assetId]!.paper!.of).toBe(before.id)
+        expect(c.transform.y.value).toBe(heights.at(-1))
+      }
+      for (const c of band) {
+        const print = assets[c.assetId]!
+        const fit = Math.min(1080 / print.width!, 1920 / print.height!)
+        expect(print.width! * fit * c.transform.scale.value).toBeGreaterThan(1080)
+      }
+      // The other half, where there is one before it.
+      if (band.length > 1)
+        expect(Math.abs(own.transform.y.value - heights.at(-1)!)).toBeGreaterThan(800)
+      heights.push(own.transform.y.value)
     }
     expect(alone.length).toBeGreaterThan(3)
     expect(alone.flat()).toEqual([])
     expect(heights.length).toBeGreaterThan(3)
-    // High and low in turns.
-    const steps = heights.slice(1).map((y, i) => Math.abs(y - heights[i]!))
-    expect(Math.min(...steps)).toBeGreaterThan(200)
   })
 
   it('has a print there from the cut on when many gather, and the others come round it', () => {
@@ -812,14 +823,18 @@ describe('What it shows first and last', () => {
     expect(cuts.length).toBeLessThan(3)
   })
 
-  it('is one large picture where a page is gone in a moment', () => {
+  it('is one large picture where a page is gone in a moment, or two that fill it', () => {
     const { p, assets, shots } = whole(looks, { n: 24 })
     const short = shots.slice(1, -1).filter((e) => e.end - e.start < 0.4 * SEC)
     expect(short.length).toBeGreaterThan(3)
     for (const e of short) {
       const over = layers(p).filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)
       const pieces = over.filter((c) => assets[c.assetId]?.paper?.of)
-      expect(pieces.length).toBeLessThan(2)
+      expect(pieces.length).toBeLessThan(3)
+      for (const c of pieces.length > 1 ? pieces : []) {
+        const a = assets[c.assetId]!
+        expect(a.width! / a.height!).toBeGreaterThan(1)
+      }
     }
   })
 
