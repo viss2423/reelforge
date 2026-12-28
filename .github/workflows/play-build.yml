@@ -3,6 +3,7 @@ name: play-build
 on:
   push:
     branches: [work/play-tools]
+    paths: ['.github/workflows/play-build.yml']
 permissions:
   contents: read
 jobs:
