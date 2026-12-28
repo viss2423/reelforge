@@ -121,8 +121,8 @@ describe('Several looks in one reel', () => {
         const looks = plan!.parts.map((x) => x.look)
         expect(new Set(looks).size).toBeGreaterThanOrEqual(2)
         expect(new Set(looks).size).toBeLessThanOrEqual(seconds >= 24 ? 3 : 2)
-        for (const [i, x] of looks.entries())
-          if (i) expect(besideEachOther(looks[i - 1]!, x)).toBe(true)
+        const beside = looks.slice(1).map((x, i) => besideEachOther(looks[i]!, x))
+        expect(beside).not.toContain(false)
         // Never over each other, always inside the reel.
         for (const [i, x] of plan!.parts.entries()) {
           expect(x.to).toBeGreaterThan(x.from)
@@ -263,7 +263,7 @@ describe('Several looks in one reel', () => {
       'mix the styles',
       'different looks together',
     ])
-      expect(ids({ words })[0], words).toBe('mix')
+      expect(ids({ words })[0], `asked: ${words}`).toBe('mix')
     expect(ids({ recent: ['mix'] })[0]).not.toBe('mix')
     for (const [words, id] of [
       ['colours', 'colours'],

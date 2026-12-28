@@ -417,9 +417,9 @@ const layOut = (r: MixRecipe, a: MixAsk): MixPlan | undefined => {
     if (i === k) {
       if (all ? left : !all && r.end !== 'one' && !left) return
       const gaps = at.map((x, j) => x - (j ? at[j - 1]! + lengths[j - 1]! : 1))
-      const even = spare / (k + (r.end === 'one' || all ? 0 : 1) || 1)
-      const tail = r.end === 'one' || all ? 0 : Math.abs(left - even)
-      const off = gaps.reduce((m, g, j) => m + Math.abs(g - (j ? 1 : 0) - even), tail)
+      const each = spare / (k + (r.end === 'one' || all ? 0 : 1) || 1)
+      const tail = r.end === 'one' || all ? 0 : Math.abs(left - each)
+      const off = gaps.reduce((m, g, j) => m + Math.abs(g - (j ? 1 : 0) - each), tail)
       const w = worth(at) - 0.35 * off
       if (!best || w > best.worth) best = { at, worth: w }
       return
