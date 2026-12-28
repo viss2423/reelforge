@@ -14,7 +14,7 @@ import { photos } from './photos.ts'
 
 const PORT = HTTPS_PORT + 20
 test.use({ serviceWorkers: 'block', baseURL: `https://localhost:${PORT}` })
-test.beforeEach(({ page: _ }, info) => test.skip(info.project.name !== 'iPhone 16', 'one phone'))
+test.beforeEach(() => test.skip(test.info().project.name !== 'iPhone 16', 'one phone'))
 
 let host: ChildProcess | undefined
 const start = async (page: Page) => {

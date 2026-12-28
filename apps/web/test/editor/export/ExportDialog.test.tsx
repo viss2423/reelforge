@@ -17,6 +17,7 @@ const job = (over: Partial<Job> = {}): Job =>
 
 const start = vi.fn<typeof api.startExport>()
 const current = vi.fn<typeof api.reelVideo>()
+let starting: { mockRestore: () => void }
 
 const open = (jobs?: Job[]) => {
   const qc = createQueryClient()
@@ -31,7 +32,7 @@ const open = (jobs?: Job[]) => {
 
 beforeEach(() => {
   start.mockReset().mockResolvedValue(job({ id: 'new' }))
-  vi.spyOn(api, 'startExport').mockImplementation(start)
+  starting = vi.spyOn(api, 'startExport').mockImplementation(start)
   current.mockReset().mockResolvedValue({ job: null })
   vi.spyOn(api, 'reelVideo').mockImplementation(current)
   localStorage.clear()
@@ -58,7 +59,7 @@ it('shows the export that is running, and its result when it finishes', async ()
 })
 
 it('starts all the same when the app was just being updated', async () => {
-  vi.mocked(api.startExport).mockRestore()
+  starting.mockRestore()
   const make = vi
     .spyOn(api, 'exportProject')
     .mockResolvedValue(job({ id: 'new' }))

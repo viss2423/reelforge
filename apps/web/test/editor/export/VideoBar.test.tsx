@@ -15,8 +15,10 @@ const job = (over: Partial<Job> = {}): Job =>
   makeJob({ id: 'x1', kind: 'export', projectId: 'p1', status: 'running', progress: 0.4, ...over })
 
 const onOpen = vi.fn<() => void>()
+const ask = vi.fn<typeof api.reelVideo>()
 const show = (jobs: Job[], current: Job | null) => {
-  vi.spyOn(api, 'reelVideo').mockResolvedValue({ job: current })
+  ask.mockReset().mockResolvedValue({ job: current })
+  vi.spyOn(api, 'reelVideo').mockImplementation(ask)
   const qc = createQueryClient()
   qc.setQueryData(qk.jobs, jobs)
   render(
@@ -47,10 +49,10 @@ it('says how far the video is, then offers it, without a gap and without a secon
   const qc = show([running], running)
   const bar = await screen.findByTestId('video-bar')
   expect(bar.textContent).toMatch(/Saving your video · 40% · .*10 s/)
-  await waitFor(() => expect(api.reelVideo).toHaveBeenCalled())
+  await waitFor(() => expect(ask).toHaveBeenCalled())
   await act(async () => undefined)
   // The answer to the next question is slow: the line stays.
-  vi.mocked(api.reelVideo).mockReturnValue(new Promise(() => undefined))
+  ask.mockReturnValue(new Promise(() => undefined))
   act(() => void qc.setQueryData(qk.jobs, [job({ status: 'done', progress: 1 })]))
   expect(await screen.findByText('Your video is ready')).toBeTruthy()
   expect(isExportWatched('x1')).toBe(true)
@@ -66,7 +68,7 @@ it('is put away for good', async () => {
   expect(screen.queryByTestId('video-bar')).toBeNull()
   cleanup()
   show([done], done)
-  await waitFor(() => expect(api.reelVideo).toHaveBeenCalled())
+  await waitFor(() => expect(ask).toHaveBeenCalled())
   await act(async () => undefined)
   expect(screen.queryByTestId('video-bar')).toBeNull()
 })
@@ -74,7 +76,7 @@ it('is put away for good', async () => {
 it('says nothing about the video of an earlier version', async () => {
   const done = job({ status: 'done', progress: 1 })
   show([done], null)
-  await waitFor(() => expect(api.reelVideo).toHaveBeenCalled())
+  await waitFor(() => expect(ask).toHaveBeenCalled())
   await act(async () => undefined)
   expect(screen.queryByTestId('video-bar')).toBeNull()
 })
