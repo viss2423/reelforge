@@ -1,7 +1,8 @@
 /** From the first tap to the video in the share sheet, and the same with bad luck. */
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { test as base, expect, type Page } from '@playwright/test'
-import { BASE, clip, Line, pair, stock, Watch } from './kit.ts'
+import { BASE, clip, Line, OUT, pair, stock, Watch } from './kit.ts'
 
 const test = base.extend<{ line: Line; w: Watch }>({
   // oxlint-disable-next-line no-empty-pattern
@@ -638,4 +639,63 @@ test('journey 5: every button once', async ({ page, w }) => {
   await sweep(page, w, 'trending', () => page.goto(BASE + '/trending'))
   await sweep(page, w, 'videos', () => page.goto(BASE + '/exports'))
   await sweep(page, w, 'settings', () => page.goto(BASE + '/settings'))
+})
+
+/** The saved video itself, to be looked at afterwards. */
+const keep = async (page: Page, w: Watch, name: string) => {
+  const jobs = (await api(page, `/jobs?projectId=${idOf(page)}`)) as any
+  const list = (jobs.jobs ?? jobs) as any[]
+  const job = list.filter((j) => j.kind === 'export' && j.status === 'done').at(-1)
+  if (!job) return w.fault('no saved video to look at')
+  const res = await page.request.get(`${BASE}/api/exports/${job.id}/file`)
+  writeFileSync(path.join(OUT, `${name}.mp4`), await res.body())
+  w.log(`saved video: ${res.status()}, ${((await res.body()).length / 1e6).toFixed(1)} MB`)
+}
+
+test('journey 10: the app is closed while the edit is made', async ({ page, w }) => {
+  await begin(page, w, files14())
+  await w.step('all is sent and the edit has begun', () =>
+    expect
+      .poll(async () => (await made(page)).state, { timeout: 120_000, intervals: [100] })
+      .toBe('working'),
+  )
+  await closeApp(page, w, 60_000)
+  const now = await made(page)
+  w.log(`the reel is ${now.state} as the app is opened: ${await facts(page)}`)
+  if (now.state !== 'ready') w.fault('it was not made while the app was closed')
+  await untilReady(page, w)
+  await watchIt(page, w)
+  await save(page, w)
+  await share(page, w)
+})
+
+test('journey 11: a handmade look with a video', async ({ page, w }) => {
+  await begin(page, w, [...stock(9), clip()], '15 s')
+  await untilReady(page, w)
+  w.log(`reel: ${await facts(page)}`)
+  await ask(page, w, 'a handmade reel')
+  await page.waitForTimeout(3000)
+  const p = await reel(page)
+  const clips = p.tracks.flatMap((t: any) => t.clips.map((c: any) => [t.kind, c] as const))
+  w.log(
+    `video in it: ${
+      clips
+        .filter(([, c]: any) => c.type === 'video')
+        .map(
+          ([k, c]: any) =>
+            `${k} ${(c.start / 1e6).toFixed(2)}+${(c.duration / 1e6).toFixed(2)}`,
+        )
+        .join() || 'NONE'
+    }`,
+  )
+  await page.keyboard.press('Home').catch(() => undefined)
+  await play(page).click()
+  for (let i = 1; i <= 7; i++) {
+    await page.waitForTimeout(1900)
+    await w.shot(`handmade-${i}`)
+  }
+  await page.waitForTimeout(4000)
+  await save(page, w)
+  await share(page, w)
+  await keep(page, w, 'handmade')
 })
