@@ -248,8 +248,8 @@ describe('A reel made by hand', () => {
         (c) => assets[c.assetId]?.paper?.of && c.start >= last.start - 1000,
       )
       const there = page.filter((c) => c.start < last.start + 1000)
-      // It and two others: no page of one print.
-      expect(there.length).toBe(3)
+      // Two guests around a cut-out or three prints around the last print.
+      expect(there.length).toBe(cut() ? 3 : 4)
       const front = there.find((c) => assets[c.assetId]!.paper!.of === images.at(-1)!.id)!
       const a = assets[front.assetId]!
       const wide = Math.min(1080, (1920 * a.width!) / a.height!) * front.transform.scale.value
@@ -403,8 +403,9 @@ const bareTime = (p: Project, assets: Record<string, Asset>): number => {
   const step = 50_000
   for (let t = shots[0]!.end + step / 2; t < end; t += step) {
     const on = layers(p).filter((c) => c.start <= t && c.start + c.duration > t)
-    // Without paper the photo of the shot has the canvas, or is shown whole on its own ground.
-    if (!on.length) continue
+    // A cut-out can rise out of a full-screen photo. Only a sheet or an
+    // opaque backdrop replaces the photo with empty paper.
+    if (!on.some((c) => c.backdrop || assets[c.assetId]?.paper?.as === 'sheet')) continue
     const boxes = on
       .filter((c) => !assets[c.assetId]!.paper || assets[c.assetId]!.paper!.of)
       .map((c) => {
@@ -423,6 +424,21 @@ const bareTime = (p: Project, assets: Record<string, Asset>): number => {
   }
   return bare
 }
+
+it('counts an empty ground behind a cut-out, but not the photo it rises from', () => {
+  const { p, assets, shots } = whole()
+  const cut = layers(p).find((c) => assets[c.assetId]?.paper?.as === 'cut')!
+  for (const t of p.tracks) {
+    if (t.kind === 'overlay') t.clips = t.clips.filter((c) => c.id === cut.id)
+  }
+  cut.start = shots[1]!.start
+  cut.duration = SEC
+  cut.transform.scale = { value: 0.2, keyframes: [] }
+  delete cut.backdrop
+  expect(bareTime(p, assets)).toBe(0)
+  cut.backdrop = '#FFFFFF'
+  expect(bareTime(p, assets)).toBeCloseTo(0.1)
+})
 
 it.each([
   [5, 10],
@@ -557,7 +573,7 @@ describe('A longer one builds up to something', () => {
   it('fills the canvas in a quick run: an upright one alone, a wide one with the one before it', () => {
     const { p, assets, concept, shots } = whole(() => ({}), { n: 27 })
     const held = concept.shots.findIndex((s) => s.part === 'peak')
-    const heights: number[] = []
+    const heights = new Map<number, number>()
     const alone: MediaClip[][] = []
     for (const [i, e] of shots.entries()) {
       if (!i || i === held || i > shots.length - 2 || e.end - e.start > 0.3 * SEC) continue
@@ -568,27 +584,31 @@ describe('A longer one builds up to something', () => {
         continue
       }
       const band = on.filter((c) => assets[c.assetId]!.paper!.as === 'torn')
-      const before = assets[(shots[i - 1]!.clip as MediaClip).assetId]!
+      const before = shots.slice(0, i).findLast(({ clip }) => {
+        const photo = assets[(clip as MediaClip).assetId]!
+        return photo.width! > photo.height!
+      })
       const own = band.at(-1)!
       expect(assets[own.assetId]!.paper!.of).toBe(a.id)
+      expect(band).toHaveLength(before ? 2 : 1)
       for (const c of band.slice(0, -1)) {
-        // It lies where it lay.
-        expect(assets[c.assetId]!.paper!.of).toBe(before.id)
-        expect(c.transform.y.value).toBe(heights.at(-1))
+        // A new run brings back the most recent wide photo. Within a run
+        // it stays on the same half of the page.
+        expect(assets[c.assetId]!.paper!.of).toBe((before!.clip as MediaClip).assetId)
+        expect(Math.abs(own.transform.y.value - c.transform.y.value)).toBeGreaterThan(800)
+        if (!heights.has(i - 1)) continue
+        expect(c.transform.y.value).toBe(heights.get(i - 1))
       }
       for (const c of band) {
         const print = assets[c.assetId]!
         const fit = Math.min(1080 / print.width!, 1920 / print.height!)
         expect(print.width! * fit * c.transform.scale.value).toBeGreaterThan(1080)
       }
-      // The other half, where there is one before it.
-      if (band.length > 1)
-        expect(Math.abs(own.transform.y.value - heights.at(-1)!)).toBeGreaterThan(800)
-      heights.push(own.transform.y.value)
+      heights.set(i, own.transform.y.value)
     }
     expect(alone.length).toBeGreaterThan(3)
     expect(alone.flat()).toEqual([])
-    expect(heights.length).toBeGreaterThan(3)
+    expect(heights.size).toBeGreaterThan(3)
   })
 
   it('has a print there from the cut on when many gather, and the others come round it', () => {
@@ -993,27 +1013,32 @@ describe('What it shows first and last', () => {
   })
 
   it('lets nobody look over an edge without a face', () => {
-    const { p, assets, concept, shots } = whole((i) => {
-      const own = looks(i)
-      // The face of every second one is at the bottom of its cut-out.
-      const box = { x: 0.3, y: 0.2, w: 0.35, h: 0.5 }
-      return {
-        ...own,
-        subject: { ...own.subject!, ...box, source: 'face', fy: i % 2 ? 0.65 : 0.25 },
-      }
+    const guests = [0, 1, 2].flatMap((take) => {
+      const { p, assets, concept, shots } = whole(
+        (i) => {
+          const own = looks(i)
+          // The face of every second one is at the bottom of its cut-out.
+          const box = { x: 0.3, y: 0.2, w: 0.35, h: 0.5 }
+          return {
+            ...own,
+            subject: { ...own.subject!, ...box, source: 'face', fy: i % 2 ? 0.65 : 0.25 },
+          }
+        },
+        { take },
+      )
+      // Those of the crowd and of the wall are there as a whole.
+      const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
+      return shots.flatMap((e) =>
+        e === crowd || e === shots.at(-1)
+          ? []
+          : layers(p)
+              .filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)
+              .flatMap((c) => {
+                const a = assets[c.assetId]?.paper
+                return a?.as === 'cut' && a.of !== (e.clip as MediaClip).assetId ? [a.of!] : []
+              }),
+      )
     })
-    // Those of the crowd and of the wall are there as a whole.
-    const crowd = shots[concept.shots.findIndex((s) => s.part === 'peak') + 1]!
-    const guests = shots.flatMap((e) =>
-      e === crowd || e === shots.at(-1)
-        ? []
-        : layers(p)
-            .filter((c) => c.start >= e.start - 1000 && c.start < e.end - 1000)
-            .flatMap((c) => {
-              const a = assets[c.assetId]?.paper
-              return a?.as === 'cut' && a.of !== (e.clip as MediaClip).assetId ? [a.of!] : []
-            }),
-    )
     expect(guests.length).toBeGreaterThan(2)
     expect(guests.filter((id) => Number(id.slice(1)) % 2)).toEqual([])
   })
