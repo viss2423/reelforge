@@ -113,7 +113,7 @@ describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
   })
 
   // These have no such places: they are one thing from end to end.
-  it.skipIf(id === 'collage')(
+  it.skipIf(id === 'collage' || id === 'zoom')(
     'loses no picture, keeps the length and leaves each one time by itself',
     () => {
       const { p, images } = make(id)

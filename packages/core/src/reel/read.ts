@@ -212,6 +212,8 @@ export interface ReelPicture {
   moving?: boolean
   /** How whoever it is of is seen where the photo fills the canvas. */
   presence?: Presence
+  /** It is wider than high: by itself it cannot fill an upright canvas. */
+  wide?: boolean
   /** Only a part of a photo (reel/views.ts). */
   part?: boolean
   /** When it was taken by the clock there, in ms as if that were Greenwich. */
@@ -288,6 +290,7 @@ export function readReel(assets: readonly Asset[]): ReelRead | undefined {
       group: twin?.group ?? pictures.length,
       ...(a.kind === 'video' ? { moving: true } : {}),
       ...(a.subject ? { presence: presenceOf(a) } : {}),
+      ...((a.width ?? 0) > (a.height ?? 1) ? { wide: true } : {}),
       ...(a.taken ? { taken: Date.parse(`${a.taken}Z`) } : {}),
     })
   }

@@ -112,20 +112,22 @@ export const landOn = (
   land: Us,
   way: readonly { t: Us; far: number }[],
   to: number,
+  /** To what it is rounded: a size needs more places than a way in pixels. */
+  round: (v: number) => number = r1,
 ): Keyframe[] => {
-  const [first, there] = [r1(start), r1(place)]
-  const on = to ? way.slice(1).map((w) => key(land + w.t, r1(there + to * w.far))) : []
+  const [first, there] = [round(start), round(place)]
+  const on = to ? way.slice(1).map((w) => key(land + w.t, round(there + to * w.far))) : []
   if (!land) return [key(0, there), ...on]
   const next = way[1]
   const speed = to && next ? (to * next.far) / next.t : 0
   if (!speed) return [key(0, first), key(land, there, 'easeOut'), ...on]
   // What it still has to come, besides what it drifts in that time.
   const rest = first - (there - speed * land)
-  if (first === there) return [key(0, r1(there - speed * land)), key(land, there), ...on]
+  if (first === there) return [key(0, round(there - speed * land)), key(land, there), ...on]
   const n = Math.max(2, Math.round(land / BRAKE))
   const braking = Array.from({ length: n }, (_, i) => {
     const t = (i * land) / n
-    return key(t, r1(there - speed * (land - t) + rest * (1 - i / n) ** 3))
+    return key(t, round(there - speed * (land - t) + rest * (1 - i / n) ** 3))
   })
   return [...braking, key(land, there), ...on]
 }
@@ -217,6 +219,7 @@ export const RUNS = {
   print: 'Print',
   sheet: 'Sheet',
   paper: 'Paper',
+  zoom: 'Zoom',
 } as const
 const runs = (c: Named): boolean =>
   isLaid(c) && Object.values(RUNS).some((n) => c.name === PREFIX + n)
@@ -273,7 +276,10 @@ export function holdLayers(was: Project): (p: Project) => void {
         }
         if (e.from === was.from && e.to === was.to && e.seen === was.seen) continue
         const to = h.over ? e.to : e.seen
-        const at = h.by === 'end' ? to - h.duration : e.from + h.start - was.from
+        // One that came in later and has no room for its time any more comes in sooner.
+        const late = (h.start - was.from) * Math.min(1, (to - e.from) / (was.seen - was.from))
+        const at =
+          h.by === 'end' ? Math.max(to - h.duration, e.from + late) : e.from + h.start - was.from
         // Edges inside a shot are on whole frames, as in holdToCuts; one that begins with its shot
         // begins with it to the microsecond, or it would lie over the end of the page before.
         const first = h.by !== 'end' && near(h.start, was.from)

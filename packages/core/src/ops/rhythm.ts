@@ -160,6 +160,8 @@ export interface ShotRequest {
   canPunch?: boolean
   /** The time asked for it is part of the idea, and not only its share. */
   firm?: boolean
+  /** One of a run of quick ones, which is meant: it may be cut between the beats. */
+  dive?: boolean
 }
 
 export interface Shot {
@@ -393,7 +395,9 @@ function settleOnBeats(
 ): void {
   const n = requests.length
   const onBeat = new Set(g.times)
-  if (n < 2 || cuts.slice(1).every((t) => onBeat.has(t))) return
+  // Where the lengths are part of the idea a run of quick ones is meant.
+  const run = requests.some((r) => r.firm || r.dive) && want.some((d) => d < g.beat * 0.8)
+  if (n < 2 || (!run && cuts.slice(1).every((t) => onBeat.has(t)))) return
   const beats = g.times.filter((t) => t > 0 && t < end)
   const points = new Map<number, number>()
   const add = (t: number, level: number): void => {
@@ -401,7 +405,7 @@ function settleOnBeats(
   }
   for (const t of beats) add(t, 0)
   // Halves and quarters only where shots are that short: a slow cut off the beat is a miss.
-  const short = end / n < g.beat * 1.2
+  const short = run || end / n < g.beat * 1.2
   if (short)
     for (const [k, level] of [
       [2, 1],
