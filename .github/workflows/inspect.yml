@@ -2,7 +2,7 @@
 name: Inspect reels
 on:
   push:
-    branches: [work/mix-tools]
+    branches: [work/mix-play]
 concurrency:
   group: inspect-${{ github.ref_name }}
   cancel-in-progress: true
@@ -53,70 +53,6 @@ jobs:
       - if: steps.films.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with: { path: ~/inspect-videos, key: inspect-videos-v1 }
-  reels:
-    needs: prepare
-    name: ${{ matrix.job.plan }} ${{ matrix.job.shard }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        job: ${{ fromJson(needs.prepare.outputs.jobs) }}
-    steps:
-      - uses: actions/checkout@v5
-        with: { path: tool }
-      - uses: actions/checkout@v5
-        with: { path: app, ref: '${{ matrix.job.ref }}', fetch-depth: 0 }
-      - uses: pnpm/action-setup@v4
-        with: { package_json_file: app/package.json }
-      - uses: actions/setup-node@v5
-        with: { node-version: 26, cache: pnpm, cache-dependency-path: app/pnpm-lock.yaml }
-      - uses: actions/setup-python@v6
-        with: { python-version: '3.13' }
-      - run: sudo bash tool/scripts/ci-install.sh 330 bash -c 'apt-get update && apt-get install -y --no-install-recommends ffmpeg'
-      - run: pip install -q numpy opencv-python-headless librosa
-      - uses: actions/cache/restore@v4
-        with: { path: ~/inspect, key: '${{ env.DATA_KEY }}', fail-on-cache-miss: true }
-      - uses: actions/cache/restore@v4
-        with: { path: ~/inspect-videos, key: inspect-videos-v1, fail-on-cache-miss: true }
-      - run: ln -s ~/inspect-videos ~/inspect/videos
-      - if: matrix.job.plan == 'few' || matrix.job.plan == 'last'
-        run: node tool/inspect/big.mjs ~/inspect/photos
-      - run: pnpm install --frozen-lockfile
-        working-directory: app
-      - run: (cd tool/inspect && node plan.mjs)
-      - run: git -C app log -1 --oneline
-      - name: Make the reels
-        run: node --no-warnings tool/inspect/make.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" tool/inspect/cases/${{ matrix.job.plan }}.json ${{ matrix.job.shard }} ${{ matrix.job.shards }}
-      - name: Open them in the editor
-        continue-on-error: true
-        timeout-minutes: 35
-        run: |
-          (cd app && pnpm build && pnpm --filter @reelforge/web exec playwright install --with-deps chromium) > out/build.log 2>&1 || tail -20 out/build.log
-          node --no-warnings tool/inspect/preview.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" - "$PWD/app/apps/web/dist"
-      - name: Look at them
-        if: always()
-        run: python tool/inspect/look.py out ~/inspect/data/models/face/yunet.onnx ~/inspect/data ~/inspect/photos
-      - if: always()
-        run: grep -E '"level":(50|60)' out/server.log | cut -c1-600 | head -20 || true
-      - uses: actions/upload-artifact@v5
-        if: always()
-        with:
-          name: seen-${{ matrix.job.plan }}-${{ matrix.job.shard }}
-          path: |
-            out/seen.json
-            out/worst.jpg
-            out/reels-*.json
-            out/*/preview*
-            out/*/text.ass
-            out/build.log
-            out/pictures
-            out/sheets
-            out/*/project.json
-            out/*/assets.json
-            out/*/film.mp4
-          retention-days: 4
   play:
     needs: prepare
     name: play ${{ matrix.part }}

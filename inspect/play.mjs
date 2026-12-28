@@ -48,7 +48,7 @@ const plan = (which, c, assets, audio) => {
       moments: parts.moments,
       music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
       ...(text ? { hookText: { text, onOpening: true } } : {}),
-      creative: { style, seed: 1, target, energy, ending: false },
+      creative: { style, seed: concept.seed ?? 1, target, energy, ending: false },
     },
     concept,
     parts.reel,
