@@ -8,6 +8,7 @@ import {
   makeConcepts,
   mainTrackLayout,
   READ_VERSION,
+  readReel,
   reelOfParts,
   viewsOf,
   type Asset,
@@ -235,4 +236,106 @@ it('stays longer on a photo in which there is not much to see', () => {
   const long = (a: Asset): number => inViews([moment(a)], { [a.id]: a }, 15 * SEC).length
   expect(long(group!)).toBe(5)
   expect(long(landscape!)).toBeGreaterThan(6)
+})
+
+/** The shots of a reel of these few photos, each with how much of the screen is picture. */
+const shownOf = (some: Asset[], target: number, words?: string) => {
+  const assets = Object.fromEntries(some.map((a) => [a.id, a]))
+  const parts = reelOfParts(inViews(some.map(moment), assets, target), assets)!
+  const beats = Array.from({ length: 140 }, (_, i) => i * 500_000)
+  return [1, 2, 3, 4].flatMap((seed) =>
+    makeConcepts(parts.reel, { target, style: 'natural', seed, ...(words ? { words } : {}) })
+      .filter((c) => c.id !== 'collage')
+      .map((concept) => {
+        const plan: AutoEditPlan = {
+          moments: parts.moments,
+          music: { beats, downbeats: beats.filter((_, i) => i % 4 === 0) },
+          creative: { style: 'natural', seed, target, ending: false },
+        }
+        const told = applyConcept(plan, concept, parts.reel, parts.assets)!
+        const p = createProject({ name: concept.id })
+        const moments = told.moments.map((m) => ({ ...m, assetId: parts.assetOf(m.assetId) }))
+        assembleAutoEdit(p, { ...told, moments }, assets)
+        const layers = p.tracks
+          .filter((t) => t.kind === 'overlay')
+          .flatMap((t) => t.clips.filter((c): c is MediaClip => c.type === 'image'))
+        const area = (c: MediaClip): number => {
+          const a = assets[c.assetId]!
+          const [w, h] = [width(c.crop) * a.width!, height(c.crop) * a.height!]
+          const k = Math.min(1080 / w, 1920 / h) * c.transform.scale.value
+          return (Math.min(1080, w * k) * Math.min(1920, h * k)) / (1080 * 1920)
+        }
+        return mainTrackLayout(p).map((e) => {
+          const on = layers.filter(
+            (c) => c.start >= e.start - 1000 && c.start + c.duration <= e.end + 1000,
+          )
+          const page = on.some((c) => /Print of it|Part of it|Two parts/.test(c.name ?? ''))
+          return {
+            pans: on.filter((c) => c.name?.endsWith('Along it')),
+            page,
+            long: e.end - e.start,
+            filled: page ? on.reduce((sum, c) => sum + area(c), 0) : 1,
+          }
+        })
+      }),
+  )
+}
+
+it('small photos in a long reel: large pages, full screen in between, none up for long', () => {
+  // As they come out of a chat.
+  const some = [
+    photo(768, 1024, box(0.28, 0.15, 0.38, 0.33), ['neon']),
+    photo(960, 1280, box(0.3, 0.3, 0.3, 0.3), ['beach']),
+    photo(958, 1024, box(0.4, 0.3, 0.2, 0.3), ['mountains']),
+  ]
+  for (const shots of shownOf(some, 60 * SEC)) {
+    expect(shots.length).toBeGreaterThanOrEqual(10)
+    expect(Math.max(...shots.map((s) => s.long))).toBeLessThan(9.5 * SEC)
+    expect(shots.filter((s) => s.filled < 0.45)).toEqual([])
+    const before = shots.slice(0, -2)
+    expect(before.filter((s, i) => s.page && before[i + 1]?.page)).toEqual([])
+  }
+})
+
+it('a panorama is never a thin strip on an empty page', () => {
+  const some = [
+    photo(3850, 1040, box(0.17, 0, 0.69, 0.99), ['dog']),
+    photo(3126, 1202, box(0.3, 0, 0.4, 0.99), ['dog']),
+    photo(3072, 1023, box(0.05, 0.2, 0.45, 0.15), ['sea']),
+  ]
+  for (const target of [5, 15])
+    for (const shots of shownOf(some, target * SEC))
+      expect(shots.filter((s) => s.filled < 0.4)).toEqual([])
+})
+
+it('gives the look that is asked for by name, also when others suit the photos more', () => {
+  const grey = Array.from({ length: 15 }, (_, i) => {
+    const a = photo(3024, 4032, box(0.3, 0.3, 0.3, 0.4), ['street'])
+    const palette = [{ hex: '#80807e' as const, share: 0.9 }]
+    return { ...a, read: { ...a.read!, colour: 0.05, brightness: 0.45 + i / 500, palette } }
+  })
+  const reel = readReel(grey)!
+  const first = (words?: string) =>
+    makeConcepts(reel, { target: 5 * SEC, style: 'natural', seed: 1, ...(words ? { words } : {}) })
+  expect(first().map((c) => c.id)).not.toContain('colours')
+  expect(first('colours')[0]!.id).toBe('colours')
+  expect(first('details')[0]!.id).toBe('closer')
+  // Day to night cannot be made of one light: the chat says so.
+  expect(first('sunset').map((c) => c.id)).not.toContain('daylight')
+})
+
+it('keeps a wide animal on screen throughout the pan, including the first and last frames', () => {
+  const dog = box(0.292, 0.054, 0.552, 0.756)
+  const some = [photo(1024, 683, dog, ['dog'])]
+  const shots = shownOf(some, 60 * SEC).flat()
+  const pans = shots.flatMap((s) => s.pans)
+  expect(pans.length).toBeGreaterThan(0)
+  for (const { transform } of pans) {
+    const w = 1080 * transform.scale.value
+    expect((w * 683) / 1024).toBeGreaterThan(0.55 * 1920)
+    for (const x of transform.x.keyframes) {
+      expect(x.value + (dog.x - 0.5) * w).toBeGreaterThanOrEqual(0)
+      expect(x.value + (dog.x + dog.w - 0.5) * w).toBeLessThanOrEqual(1080)
+    }
+  }
 })

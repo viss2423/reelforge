@@ -38,7 +38,8 @@ import {
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { sourceEnds } from './sourceEnds.ts'
 import { focusAt, frameShot, headEnd, isHeadless, isOwnFraming, type Sighting } from './framing.ts'
-import { isView, partOf } from './part.ts'
+import { isView, isWhole, partOf } from './part.ts'
+import { isScreenshot } from '../reel/screens.ts'
 import { shareWindows } from './windows.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
@@ -174,6 +175,8 @@ export interface AutoEditCreative {
   signature?: Signature
   /** Index of the reveal that should land on the music's strongest rise. */
   revealAt?: number
+  /** The same for a song that is known to open up in this part (`section.rise`), and only then. */
+  riseAt?: number
   wrapOpening?: boolean
   montage?: Montage
   /** Wanted reel length (default 30 s); the ending snaps to a phrase near it. */
@@ -476,7 +479,8 @@ export function assembleAutoEdit(
       })
       const tpl = templates.get(asset.id)
       if (tpl) carryOver(tpl, clip, asset)
-      if (m.view) {
+      const screen = isScreenshot(asset)
+      if (m.view && !screen) {
         clip.crop = clone(m.view)
         clip.view = clone(m.view)
       }
@@ -488,6 +492,11 @@ export function assembleAutoEdit(
           : 'zoomIn'
       // The creator's own photo motion stays theirs; one Auto edit picked is generated.
       const own = tpl && tpl.autoMotion !== 'none' && !tpl.motionOrigin
+      if (screen && own) clip.autoMotion = tpl.autoMotion
+      else if (screen && isWhole(clip.crop)) {
+        clip.fit = 'contain'
+        clip.autoMotion = 'none'
+      }
       if (!creative && !own) clip.motionOrigin = clone(generated)
       momentOf.set(clip, m)
     }
@@ -644,6 +653,10 @@ export function assembleAutoEdit(
       bpm && bpm >= 40 && bpm <= 240 ? { bpm, phraseBars: style.phraseBars } : style,
     )
     if (!speech) {
+      // Where the song opens up, in the time of the reel.
+      const opens = musicClip && assets[musicClip.assetId]?.music?.section?.rise
+      const rise =
+        opens === undefined ? undefined : Math.round((opens - musicClip!.in) / musicClip!.speed)
       const r = planCreative(
         p,
         clips,
@@ -656,7 +669,9 @@ export function assembleAutoEdit(
         assets,
         creative.sightings ?? [],
         slots,
-        creative.revealAt,
+        creative.revealAt ?? (rise === undefined ? undefined : creative.riseAt),
+        rise,
+        creative.signature?.id === 'collage',
       )
       ending = r.ending
       beatSynced = !grid.synthetic
@@ -1130,7 +1145,13 @@ export function adaptSlots<T extends { duration: Us }>(input: readonly T[], coun
 
 /** Time the setup and release independently so the reveal actually hits the rise.
  * Within each section preserve the original slot proportions. */
-function revealWeights(slots: Slots, grid: MusicGrid, target: Us, at?: number): number[] {
+function revealWeights(
+  slots: Slots,
+  grid: MusicGrid,
+  target: Us,
+  at?: number,
+  rise?: Us,
+): number[] {
   const weights = slots.map((s) => s.duration)
   if (!at || at >= slots.length || grid.synthetic) return weights
   const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -1140,6 +1161,9 @@ function revealWeights(slots: Slots, grid: MusicGrid, target: Us, at?: number): 
   const floor = Math.min(240_000, (0.9 * target) / slots.length)
   let hit = goal,
     best = 0.1
+  // Where the song says so itself there is nothing to look for.
+  if (rise !== undefined && rise > 0.2 * target && rise < 0.85 * target && rise / at >= floor)
+    [hit, best] = [rise, Infinity]
   for (let i = 2; i < grid.times.length; i++) {
     const t = grid.times[i]!
     if (t < target * 0.28 || t > target * 0.8) continue
@@ -1198,6 +1222,8 @@ function planCreative(
   sightings: readonly Sighting[],
   slots?: Slots,
   revealAt?: number,
+  rise?: Us,
+  handmade = false,
 ): {
   ending: 'phrase' | 'bar' | 'beat'
   punched: MediaClip[]
@@ -1209,7 +1235,7 @@ function planCreative(
   const heroAt = revealAt ?? heroIndex(clips, momentOf)
   const frame = minClipDuration(p.settings.fps)
   const durations = slots
-    ? revealWeights(slots, grid, target, revealAt).map(
+    ? revealWeights(slots, grid, target, revealAt, rise).map(
         // A body without its head is not worth a long look.
         (d, i) => d * (momentOf.get(clips[i]!)?.focus?.cut ? 0.7 : 1),
       )
@@ -1236,8 +1262,14 @@ function planCreative(
       ? style.encore! * SEC * 0.7
       : ((style.minShot + style.maxShot) / 2) * 0.8
   const minTotal = Math.min(target, photos * hold)
+  // Quarter beats can be too brief to read a print. Reserve 150 ms per photo
+  // only when that still leaves a quarter of the reel for longer holds.
+  const minHold =
+    handmade && photos === clips.length && target >= 200_000 * photos
+      ? Math.max(frame, 150_000)
+      : frame
   let plan = durations
-    ? planEveryShot(ask(clips), grid, target, { durations, min: frame })
+    ? planEveryShot(ask(clips), grid, target, { durations, min: minHold })
     : planShots(ask(clips), grid, style, rng, { target, minTotal })
   // The style's pace has no room for all of them: a faster pace, never fewer photos.
   if (plan.shots.length < clips.length) {
@@ -1778,6 +1810,7 @@ function moveShots(
       continue
     }
     const whole = assets[c.assetId]
+    if (isScreenshot(whole)) continue
     const asset = whole && isView(c) ? partOf(whole, c.crop) : whole
     // The subject from the host's analysis (or the caller's override) frames every move.
     const f = focusOfAsset(asset, focus)

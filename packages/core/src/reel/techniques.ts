@@ -10,6 +10,7 @@
  * the reel never changes.
  */
 import { areasIn, ownLayers } from '../ops/clear.ts'
+import { isScreenshot } from './screens.ts'
 import { fontSpec, measureText } from '../ass/layout.ts'
 import { coverSize, staysIn } from '../ops/kenburns.ts'
 import { clone } from '../ops/errors.ts'
@@ -75,7 +76,7 @@ const ALIVE = /^(\d+ )?(person|people|dogs?|cats?|horses?|birds?|sheep|cows?|ele
 export const readsOfAssets = (assets: Readonly<Record<string, Asset>>): TechniqueReads =>
   Object.fromEntries(
     Object.values(assets).flatMap((a) => {
-      if (a.kind === 'audio' || !a.width || !a.height) return []
+      if (a.kind === 'audio' || !a.width || !a.height || isScreenshot(a)) return []
       const s = a.subject
       const read: TechniqueRead = {
         image: a.kind === 'image',
@@ -1116,7 +1117,7 @@ export function applyTechniques(p: Project, run: TechniqueRun): string[] {
         if (!t || t.role !== role || used.filter((u) => u === id).length >= t.max) return []
         return slots.flatMap((slot) => {
           const e = shotOf(slot)
-          if (touched.has(e.clip.id)) return []
+          if (touched.has(e.clip.id) || isScreenshot(run.assets[e.clip.assetId])) return []
           // A reel whose last shot runs on into the first keeps both as they are.
           const loops = slot.shots.length > 2 && ends.has(slot.shots.at(-1)!.clip.assetId)
           if (loops && (slot.index === 0 || slot.index === slot.shots.length - 1) && !slot.title)
