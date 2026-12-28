@@ -527,6 +527,39 @@ describe('An idea on the timeline', () => {
     expect(faults).toEqual([])
   })
 
+  it('takes nobody out of the picture with the slow move of a long shot', () => {
+    // Two people, one at each edge of what the screen shows of a wide photo.
+    const box = { x: 0.1, y: 0.39, w: 0.477, h: 0.29 }
+    const media = photos(
+      Array.from({ length: 8 }, (_, i) => ({
+        palette: [{ hex: ['#c02020', '#20a040', '#2040c0', '#d0a010'][i % 4]!, share: 0.8 }],
+        colour: 0.9,
+        subject: box,
+      })),
+    ).map((a) => ({
+      ...a,
+      subject: { ...box, fx: 0.336, fy: 0.5, source: 'face' as const, faces: 2, confidence: 0.9 },
+    }))
+    const { clips } = run(media, { idea: 'colours', seconds: 30 })
+    const { w } = coverSize(1600, 1200)
+    const long = clips.slice(0, -1).filter((c) => c.duration > 2 * SEC) as MediaClip[]
+    expect(long.length).toBeGreaterThan(3)
+    for (const c of long) {
+      const { x, scale } = c.transform
+      // (Into the next one through its print is another matter: the last beat of it.)
+      const during = [0.4 * SEC, 0.75 * c.duration]
+      const out = during.map((t) => {
+        const [at, s] = [evaluate(x, t), evaluate(scale, t)]
+        const left = at + (box.x - 0.5) * w * s
+        return Math.max(-left, left + box.w * w * s - 1080)
+      })
+      // It moves, and they are as much in it as on the photo that stands still.
+      expect(out[0]).not.toBe(out[1])
+      expect(Math.abs(out[0]! - out[1]!)).toBeLessThan(16)
+      expect(Math.max(...during.map((t) => evaluate(scale, t)))).toBeLessThan(1.02)
+    }
+  })
+
   it('a quick reel keeps its contrast of moving and standing shots', () => {
     const media = photos(Array.from({ length: 15 }, (_, i) => wedding[i % wedding.length]!))
     const { clips } = run(media, { idea: 'chapters', seconds: 10 })

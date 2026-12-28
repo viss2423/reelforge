@@ -1310,10 +1310,8 @@ export function applyConcept(
             ? 'out'
             : wanted
     // (On the pages made by hand it is the paper that moves.)
-    const move =
-      quick === 'still' && length > FROZEN && concept.id !== 'collage'
-        ? slowly(ownMove(read, asset), moves)
-        : quick
+    const slow = quick === 'still' && length > FROZEN && concept.id !== 'collage'
+    const move = slow ? slowly(ownMove(read, asset), moves) : quick
     moves.push(move)
     const before = concept.shots[i - 1]
     // A dissolve says that time has passed; anywhere else the cut is hard.
@@ -1329,6 +1327,7 @@ export function applyConcept(
     const alone = concept.id === 'match' && !formed && (i === 0 || i === concept.shots.length - 1)
     const direction: ShotDirection = {
       move,
+      ...(slow ? { slow } : {}),
       ...(alone ? { move: 'in', push: { base: 1, by: 0.06 } } : camera?.[i]),
       grade: gradeFor(read, reel, concept.mood, natural ? 0.6 : 1),
       ...(concept.id === 'match' && !alone && read.subject && canPin(read)
