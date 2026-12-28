@@ -143,6 +143,20 @@ const texts = (p: Project): TextClip[] =>
   p.tracks.flatMap((t) => (t.kind === 'text' ? (t.clips as TextClip[]) : []))
 
 describe('A reel made by hand', () => {
+  it('leaves screenshots intact even when torn copies are available', () => {
+    const images = Array.from({ length: 12 }, (_, i) => photo(i))
+    const screen = images[4]!
+    screen.read = { ...screen.read!, subjects: ['screen'] }
+    const { p, assets } = make({ images, n: images.length, seconds: 15 })
+    const shot = mainTrackLayout(p).find((e) => e.clip.assetId === screen.id)!
+    expect(shot.clip.fit).toBe('contain')
+    expect(layers(p).some((c) => assets[c.assetId]?.paper?.as === 'torn')).toBe(true)
+    expect(layers(p).some((c) => assets[c.assetId]?.paper?.of === screen.id)).toBe(false)
+    expect(
+      layers(p).filter((c) => c.start < shot.end && c.start + c.duration > shot.start),
+    ).toEqual([])
+    expect(validateProject(p, assets)).toEqual([])
+  })
   it.each([
     [5, 5],
     [8, 10],

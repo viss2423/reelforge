@@ -232,7 +232,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   const papers = papersOf(assets)
   const pieces = new Map<string, PaperPieces | undefined>()
   const own = (s: Shot): PaperPieces | undefined => {
-    if (s.moving) return undefined
+    if (s.moving || s.fixed) return undefined
     const id = s.clip.assetId
     if (!pieces.has(id)) {
       const p = papers.get(id)
@@ -240,7 +240,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     }
     return pieces.get(id)
   }
-  const stills = shots.filter((s) => !s.moving).length
+  const stills = shots.filter((s) => !s.moving && !s.fixed).length
   const photos = shots.filter((s) => own(s)?.torn)
   const { on: sheets, card } = papersFor(st, sheetsOf(assets), seed)
   if (!sheets.length || !enoughPrints(photos.length, stills)) return

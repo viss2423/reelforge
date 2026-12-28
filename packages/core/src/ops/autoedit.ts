@@ -38,7 +38,8 @@ import {
 import { chapterWeights, clearBands, filmStrips, type Montage } from './montage.ts'
 import { sourceEnds } from './sourceEnds.ts'
 import { focusAt, frameShot, headEnd, isHeadless, isOwnFraming, type Sighting } from './framing.ts'
-import { isView, partOf } from './part.ts'
+import { isView, isWhole, partOf } from './part.ts'
+import { isScreenshot } from '../reel/screens.ts'
 import { shareWindows } from './windows.ts'
 import { newId } from '../ids.ts'
 import { buildCaptions } from './captions.ts'
@@ -476,7 +477,8 @@ export function assembleAutoEdit(
       })
       const tpl = templates.get(asset.id)
       if (tpl) carryOver(tpl, clip, asset)
-      if (m.view) {
+      const screen = isScreenshot(asset)
+      if (m.view && !screen) {
         clip.crop = clone(m.view)
         clip.view = clone(m.view)
       }
@@ -488,6 +490,11 @@ export function assembleAutoEdit(
           : 'zoomIn'
       // The creator's own photo motion stays theirs; one Auto edit picked is generated.
       const own = tpl && tpl.autoMotion !== 'none' && !tpl.motionOrigin
+      if (screen && own) clip.autoMotion = tpl.autoMotion
+      else if (screen && isWhole(clip.crop)) {
+        clip.fit = 'contain'
+        clip.autoMotion = 'none'
+      }
       if (!creative && !own) clip.motionOrigin = clone(generated)
       momentOf.set(clip, m)
     }
@@ -1778,6 +1785,7 @@ function moveShots(
       continue
     }
     const whole = assets[c.assetId]
+    if (isScreenshot(whole)) continue
     const asset = whole && isView(c) ? partOf(whole, c.crop) : whole
     // The subject from the host's analysis (or the caller's override) frames every move.
     const f = focusOfAsset(asset, focus)

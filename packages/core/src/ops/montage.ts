@@ -1,4 +1,5 @@
 import type { Asset, Origin, Project } from '../schema.ts'
+import { isScreenshot } from '../reel/screens.ts'
 import { insertMediaClip } from './insert.ts'
 import { sourceEnds } from './sourceEnds.ts'
 import { addTrack, mainTrackLayout, minClipDuration } from './project.ts'
@@ -97,6 +98,7 @@ export function filmStrips(
           i > 0 &&
           i - last >= 3 &&
           i + 1 < layout.length &&
+          ![i - 1, i, i + 1].some((k) => isScreenshot(assets[layout[k]!.clip.assetId])) &&
           !e.overlap &&
           !layout[i + 1]!.overlap &&
           e.end - e.start >= 680_000 &&

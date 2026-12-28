@@ -32,6 +32,7 @@ import { insertTextClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
 import { isView, isWhole, partOf } from '../ops/part.ts'
+import { isScreenshot } from './screens.ts'
 import { fitText, SAFE_ZONE, textBlock } from '../ops/textfit.ts'
 import {
   contrastRatio,
@@ -339,8 +340,12 @@ const isPlainVideo = (c: MediaClip): boolean =>
 
 /* ------------------------------------------------------------------ the reel as a form sees it */
 
+/** Only ordinary stills can be used again on a neighbouring shot. */
+const reusable = (s: Shot): boolean => !s.moving && !s.fixed
+
 export class Stage {
   readonly shots: readonly Shot[]
+  readonly #screens: readonly MainLayoutEntry[]
   readonly touched = new Set<string>()
   /** The shot each layer is a picture of. */
   readonly of = new Map<string, Shot>()
@@ -393,11 +398,12 @@ export class Stage {
           ...(head ? { head } : {}),
           ...(view ? { view } : {}),
           moving,
-          fixed: moving && !isPlainVideo(c),
+          fixed: moving ? !isPlainVideo(c) : isScreenshot(own),
           moment: 0,
         },
       ]
     })
+    this.#screens = this.shots.filter((s) => s.fixed && !s.moving).map((s) => s.e)
     for (const [i, s] of this.shots.entries()) {
       // Parts of one photo are one picture as well.
       const twin = this.shots
@@ -413,7 +419,7 @@ export class Stage {
   with(...on: readonly Shot[]): Shot[] {
     if (on.filter((s) => s.moving).length > 1) return []
     return this.once(
-      this.shots.filter((s) => !s.moving || (on.includes(s) && !s.fixed)),
+      this.shots.filter((s) => !s.fixed && (!s.moving || on.includes(s))),
       on,
     )
   }
@@ -449,6 +455,7 @@ export class Stage {
     // The title is over the opening, whoever set it.
     const own = from < (this.shots[0]?.e.end ?? 0) ? this.#hook()?.id : undefined
     return (
+      !this.#screens.some((e) => e.start < to && e.end > from) &&
       !this.p.tracks.some((t) => t.kind === 'overlay' && !t.hidden && t.clips.some(meets)) &&
       !textSpans(this.p).some((s) => meets(s.clip) && s.clip.id !== own)
     )
@@ -1129,7 +1136,7 @@ const matched = (st: Stage): void => {
     if (!m) return []
     return shots
       .flatMap((x) => {
-        const o = x === s || x.moving ? undefined : span(x)
+        const o = x === s || !reusable(x) ? undefined : span(x)
         if (!o) return []
         const size = Math.max(o.h / m.h, m.h / o.h)
         const off = Math.hypot((o.x - m.x) / W, (o.y - m.y) / H)
@@ -1278,13 +1285,7 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
   // Before a long shot, the quick ones once more, together.
   for (const s of turns.filter((x) => x !== last && x !== first).slice(0, 2)) {
     const i = shots.indexOf(s)
-    const quick = [
-      ...shots
-        .slice(0, i)
-        .filter((x) => !x.moving)
-        .slice(-3),
-      s,
-    ]
+    const quick = [...shots.slice(0, i).filter(reusable).slice(-3), s]
     const room = st.room(s, 1_100_000, 500_000)
     if (!room || quick.length < 4) continue
     const from = s.e.start
@@ -1518,9 +1519,9 @@ const bands = (st: Stage, shots: readonly Shot[] = st.shots): void => {
   const rects = [0, 1, 2].map((i) => ({ x: 0, y: i * 640 - 1, w: W, h: 642 }))
   /** The same with something over at both sides, for as far as they drift. */
   const wide = rects.map((r) => ({ ...r, x: -DRIFT_MOST, w: W + 2 * DRIFT_MOST }))
-  const able = shots.filter((s) => !s.moving && showsHeads(s, rects[0]!))
+  const able = shots.filter((s) => reusable(s) && showsHeads(s, rects[0]!))
   // They begin on the opening picture; when its face has no room in them, on the closing one.
-  const photo = able[0] === shots.find((s) => !s.moving) ? able[0] : able.at(-1)
+  const photo = able[0] === shots.find(reusable) ? able[0] : able.at(-1)
   if (!photo) return
   /** Where a head stays on the canvas however far its band has drifted. */
   const inner = rects.map((r) => ({ ...r, x: DRIFT_MOST, w: W - 2 * DRIFT_MOST }))
@@ -1601,7 +1602,7 @@ const MOSAIC_MOST = 16
 
 /** The newest picture large, those before it in a wall over it that grows with every cut. */
 const wall = (st: Stage): void => {
-  const photos = st.shots.filter((s) => !s.moving)
+  const photos = st.shots.filter(reusable)
   if (photos.length < SHEET_MIN) return bands(st)
   const last = st.shots.at(-1)!
   /** With something over at both sides, for as far as it drifts. */
@@ -1654,7 +1655,7 @@ const PLACES = [
 
 /** Over a whole reel, or over a part of one: the last of `shots` has the canvas to itself. */
 export const pile = (st: Stage, shots: readonly Shot[] = st.shots): void => {
-  const photos = shots.filter((s) => !s.moving)
+  const photos = shots.filter(reusable)
   /** It opens on one that is large and whole, with room for the title under it. */
   const titled = !!st.title && shots[0] === st.shots[0]
   const rectOf = (s: Shot, place: (typeof PLACES)[number]): Rect => {
@@ -1783,7 +1784,7 @@ export const pile = (st: Stage, shots: readonly Shot[] = st.shots): void => {
 
 /** Bands go through faces that fill the picture: a reel of those gets the prints. */
 const bandsOrPile = (st: Stage): void => {
-  const photos = st.shots.filter((s) => !s.moving)
+  const photos = st.shots.filter(reusable)
   const able = photos.filter((s) => showsHeads(s, { ...FULL, h: 640 }))
   return (able.length * 2 < photos.length ? pile : bands)(st)
 }
