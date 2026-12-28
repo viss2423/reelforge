@@ -167,6 +167,8 @@ export interface AutoEditCreative {
         | undefined
       /** Its time is part of the idea. */
       firm?: boolean
+      /** One of a run of quick ones (ops/rhythm.ts). */
+      dive?: boolean
     }[]
     musicHint?: { bpm?: number | undefined } | undefined
     /** The joins are what the format is known for: made as given, not as the style would. */
@@ -1231,6 +1233,7 @@ function planCreative(
         hero: i === heroAt,
         canPunch: true,
         ...(slots?.[i]?.firm ? { firm: true } : {}),
+        ...(slots?.[i]?.dive ? { dive: true } : {}),
       }
     })
   const photos = clips.filter((c) => c.type === 'image').length

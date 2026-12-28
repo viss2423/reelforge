@@ -14,6 +14,7 @@ import {
   type FrameSpan,
   type MainLayout,
 } from './layout.ts'
+import { drawTogether } from './together.ts'
 import { joinTransition } from './transitions.ts'
 import {
   activeBackground,
@@ -142,22 +143,18 @@ const hiddenBelow = (env: VideoEnv, clips: readonly Laid[], window: FrameSpan): 
   }
 }
 
-/** Composite every visible overlay-track clip, bottom track first. */
+/** Composite these overlay-track clips, the bottom one first. */
 function buildOverlays(
   env: VideoEnv,
   clips: readonly Laid[],
   comp: string,
   window: FrameSpan,
-  hidden: Hidden,
 ): string {
   const total = window.end - window.start
-  let cur = comp
-  clips.forEach((clip, i) => {
+  return clips.reduce((cur, clip) => {
     const win = clipWindow(frameSpan(clip.start, clip.duration, env.fps), window)
-    if (win && !hidden.under(i + 1, win))
-      cur = renderOverlayClip(env, cur, clip, win, window.start, total)
-  })
-  return cur
+    return win ? renderOverlayClip(env, cur, clip, win, window.start, total) : cur
+  }, comp)
 }
 
 /** With fewer layers than this over the whole reel they are laid on it in one go. */
@@ -213,8 +210,14 @@ export function buildPicture(
   return env.g.concatCfr(
     pictureParts(project, layout, window, env.fps).map((part) => {
       const hidden = hiddenBelow(env, clips, part)
+      const seen = clips.filter((clip, i) => {
+        const win = clipWindow(frameSpan(clip.start, clip.duration, env.fps), part)
+        return win && !hidden.under(i + 1, win)
+      })
+      const joined = drawTogether(env, seen, part)
+      if (joined) return buildOverlays(env, seen.slice(joined.many), joined.label, part)
       const main = buildMainTrack(env, project, layout, part, hidden)
-      return buildOverlays(env, clips, main, part, hidden)
+      return buildOverlays(env, seen, main, part)
     }),
     env.fps,
   )

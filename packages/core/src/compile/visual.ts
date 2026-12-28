@@ -89,9 +89,9 @@ export interface VideoEnv {
   subject?: boolean
 }
 
-const even = (x: number): number => Math.max(2, Math.round(x / 2) * 2)
+export const even = (x: number): number => Math.max(2, Math.round(x / 2) * 2)
 const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x))
-const framesToUs = (frames: number, fps: number): number => (frames * 1e6) / fps
+export const framesToUs = (frames: number, fps: number): number => (frames * 1e6) / fps
 
 /** Clip-local time expression for a stream whose timestamps start at the window head. */
 export const localTime = (headUs: number, t = 't'): string =>
@@ -140,7 +140,7 @@ export function resolveSource(
 }
 
 /** Source size after the clip's crop (px; 1080×1920 assumed when not probed). */
-function croppedSize(src: VisualSource, clip: MediaClip): { w: number; h: number } {
+export function croppedSize(src: VisualSource, clip: MediaClip): { w: number; h: number } {
   const c = clip.crop
   const w = (src.width ?? CANVAS_W) * Math.max(0.01, 1 - c.left - c.right)
   const h = (src.height ?? CANVAS_H) * Math.max(0.01, 1 - c.top - c.bottom)
@@ -280,7 +280,7 @@ export function sourceWindow(
 }
 
 /** One frame repeated: `frames` of them, timestamps from 0. */
-const holdStill = (frames: number, fps: number): (string | undefined)[] => [
+export const holdStill = (frames: number, fps: number): (string | undefined)[] => [
   frames > 1 ? `loop=loop=${frames - 1}:size=1:start=0` : undefined,
   'setpts=N',
   `fps=${fps}`,
@@ -465,7 +465,7 @@ function sampleTimes(win: ClipWindow, fps: number): number[] {
  * kept to 0.1 and its scale to 0.0001. The warp repeats the edge there. (Taken for a gap, such a
  * photo was warped whole, laid down in whole-pixel steps, with a trace of black along the edge.)
  */
-const ROUNDING = 0.15
+export const ROUNDING = 0.15
 
 /**
  * True when the transformed clip (base size bw×bh canvas px) covers the whole canvas in
@@ -598,7 +598,7 @@ export function activeBackground(
 }
 
 /** The clip's printed edge, unless it is off or the picture is cut out. */
-function printedBorder(env: VideoEnv, clip: MediaClip): ClipBorder | undefined {
+export function printedBorder(env: VideoEnv, clip: MediaClip): ClipBorder | undefined {
   if (!clip.border || clip.border.width <= 0) return undefined
   return activeBackground(env.ctx, clip, env.subject)?.bg.mode === 'remove'
     ? undefined
@@ -665,7 +665,7 @@ function imageLayer(
  * - remove → `alphamerge` (yuva420p: the caller must composite it as a sprite)
  * - blur / color / image → the subject (alpha = matte) `overlay`ed on that background.
  */
-function decodeMedia(
+export function decodeMedia(
   env: VideoEnv,
   clip: MediaClip,
   src: VisualSource,
@@ -959,7 +959,7 @@ function turnedBox(
 const CLEAR = 4
 
 /** A part w×h of a picture scaled to PW×PH, whose corner is at (ox, oy) of it. */
-interface Cut {
+export interface Cut {
   PW: number
   PH: number
   ox: number
@@ -969,7 +969,7 @@ interface Cut {
 }
 
 /** The printed edge, as far as it is in that part. */
-function edgeOf(border: ClipBorder, scale: number, { PW, PH, ox, oy, w, h }: Cut): string[] {
+export function edgeOf(border: ClipBorder, scale: number, { PW, PH, ox, oy, w, h }: Cut): string[] {
   const t = Math.max(1, Math.round(border.width * scale))
   const sides: [boolean, string][] = [
     [oy < t, `x=0:y=0:w=iw:h=${t - oy}`],
@@ -1480,7 +1480,7 @@ export function yuvOf(hex: string): { y: number; u: number; v: number } {
 }
 
 /** Pictures without a clear spot: photos, and the paper a handmade reel is laid on. */
-const solidPicture = (asset: CompileAsset | undefined): boolean =>
+export const solidPicture = (asset: CompileAsset | undefined): boolean =>
   asset?.paper ? asset.paper.as === 'sheet' : /^image\/(jpe?g|hei[cf])$/.test(asset?.mime ?? '')
 
 /** True when nothing below an overlay clip can be seen in any frame of the window. */
