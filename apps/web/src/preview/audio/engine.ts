@@ -92,12 +92,16 @@ export class AudioEngine {
   #unlockCleanup: (() => void) | undefined
   #overlay: { buffer: AudioBuffer; gain: GainNode | undefined } | undefined
   #overlaySrc: AudioBufferSourceNode | undefined
+  /** Latest idle prefetch waiting for a file's index, in timeline microseconds. */
+  #prefetchAt: number | undefined
 
   constructor(opts: AudioEngineOptions) {
     this.#opts = opts
     this.#segments = new AudioSegments(() => this.#decodeCtx(), opts.files, opts.cacheBytes)
-    this.#segments.onReady = () => {
+    this.#segments.onReady = (what) => {
       if (this.#playing && this.#anchor) this.schedule(this.#nowTimeline())
+      // Retrying on every decoded segment could refill an evicted one indefinitely.
+      else if (what === 'index' && this.#prefetchAt !== undefined) this.prefetch(this.#prefetchAt)
     }
   }
 
@@ -245,6 +249,7 @@ export class AudioEngine {
   /** Only the transport knows whether stop() means pause or just a frame wait. */
   idle(immediate = false): void {
     if (this.#destroyed || this.#playing) return
+    if (immediate) this.#prefetchAt = undefined
     this.#rest = immediate ? 'hidden' : 'paused'
     clearTimeout(this.#idleTimer)
     if (immediate) this.#suspend()
@@ -352,11 +357,14 @@ export class AudioEngine {
   /** Called when the engine needs to anchor running playback to the latest playhead. */
   onUnlock: (() => void) | undefined
 
-  /** Replace the mix (project changed). Running playback is rescheduled seamlessly. */
-  /** The same voices again (news of a photo, say) do not interrupt what is playing. */
-  setVoices(voices: Voice[]): void {
+  /**
+   * Return true when the mix changes. Unrelated updates (a photo arriving, for example)
+   * leave both playback and any pending prefetch alone.
+   */
+  setVoices(voices: Voice[]): boolean {
     const key = JSON.stringify(voices.map((v) => [this.#opts.urlOf(v.assetId), v]))
-    if (key === this.#voicesKey) return
+    if (key === this.#voicesKey) return false
+    this.#prefetchAt = undefined
     this.#voicesKey = key
     this.#voices = voices
     this.#duck = duckIntervals(voices)
@@ -373,14 +381,20 @@ export class AudioEngine {
       this.schedule(t)
       this.#startOverlay(this.#anchor)
     }
+    return true
   }
 
   /** Warm the cache for audio around timeline time t (seek / idle). */
   prefetch(t: number): void {
+    this.#prefetchAt = undefined
     for (const v of this.#voices) {
       if (t < v.start - LOOKAHEAD_US || t >= v.end) continue
       const p = this.#pieceAt(v, t)
-      if (!p || p === 'probing') continue
+      if (p === 'probing') {
+        if (!this.#playing) this.#prefetchAt = t
+        continue
+      }
+      if (!p) continue
       this.#segments.get(p.url, p.seg, v.reverse)
       // The host needs a second or two to cut a piece: the next one is asked for right away.
       if (!cutByHost(p.url)) continue
@@ -601,6 +615,7 @@ export class AudioEngine {
   destroy(): void {
     if (this.#destroyed) return
     this.#destroyed = true
+    this.#segments.onReady = undefined
     clearTimeout(this.#idleTimer)
     clearTimeout(this.#watchTimer)
     this.#resuming = undefined

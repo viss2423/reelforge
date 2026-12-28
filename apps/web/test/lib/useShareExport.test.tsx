@@ -94,7 +94,11 @@ const host = (cuts: number[]) => {
         c.enqueue(film.slice(at, (at += 10)))
       },
     })
-    const headers = { etag: '"a"', 'content-length': String(film.length - at) }
+    const headers = {
+      etag: '"a"',
+      'content-length': String(film.length - at),
+      ...(range ? { 'content-range': `bytes ${at}-99/100` } : {}),
+    }
     return new Response(body, { status: range ? 206 : 200, headers })
   }) as unknown as typeof fetched)
   return asked
@@ -174,4 +178,53 @@ it('says after a few seconds that it waits, and stops saying so when more arrive
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('keeps asking for the rest when a resumed response is only part of the video', async () => {
+  fetched
+    .mockResolvedValueOnce(
+      new Response(film.slice(0, 40), { headers: { 'content-length': '100' } }),
+    )
+    .mockResolvedValueOnce(
+      new Response(film.slice(40, 70), {
+        status: 206,
+        headers: { 'content-length': '30', 'content-range': 'bytes 40-69/100' },
+      }),
+    )
+    .mockResolvedValueOnce(
+      new Response(film.slice(70), {
+        status: 206,
+        headers: { 'content-length': '30', 'content-range': 'bytes 70-99/100' },
+      }),
+    )
+  const { result } = render(100, true)
+  await waitFor(() => expect(result.current.video.file).toBeDefined(), { timeout: 5000 })
+  expect(result.current.video.file?.size).toBe(100)
+  expect(fetched).toHaveBeenNthCalledWith(
+    3,
+    expect.anything(),
+    expect.objectContaining({ headers: expect.objectContaining({ range: 'bytes=70-' }) }),
+  )
+})
+
+it('starts over instead of joining an overlapping response to a broken transfer', async () => {
+  fetched
+    .mockResolvedValueOnce(
+      new Response(film.slice(0, 40), { headers: { 'content-length': '100' } }),
+    )
+    .mockResolvedValueOnce(
+      new Response(film.slice(30), {
+        status: 206,
+        headers: { 'content-length': '70', 'content-range': 'bytes 30-99/100' },
+      }),
+    )
+    .mockResolvedValueOnce(new Response(film))
+  const { result } = render(100, true)
+  await waitFor(() => expect(result.current.video.file).toBeDefined(), { timeout: 5000 })
+  expect(result.current.video.file?.size).toBe(100)
+  expect(fetched).toHaveBeenNthCalledWith(
+    3,
+    expect.anything(),
+    expect.objectContaining({ headers: expect.not.objectContaining({ range: expect.anything() }) }),
+  )
 })
