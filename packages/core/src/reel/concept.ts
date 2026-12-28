@@ -5,7 +5,7 @@
  * `assembleAutoEdit` carries out. Another idea of the same pictures is another edit: its own
  * order, rhythm, movement and cuts.
  */
-import { enoughPrints } from './paper.ts'
+import { enoughPrints, WALL } from './paper.ts'
 import type { MusicMood } from '../music.ts'
 import type { AutoEditMoment, AutoEditPlan, ShotDirection } from '../ops/autoedit.ts'
 import type { EditStyleId } from '../ops/editstyle.ts'
@@ -38,6 +38,8 @@ export const CONCEPT_IDS = [
   'collage',
 ] as const
 export type ConceptId = (typeof CONCEPT_IDS)[number]
+/** These are one thing from the first shot to the last, at any pace. */
+const THROUGH: ReadonlySet<ConceptId> = new Set(['collage'])
 
 export interface ConceptRequest {
   target: Us
@@ -351,6 +353,47 @@ const timesOf = (reel: ReelRead): ReadonlyMap<string, number> | undefined => {
   return new Map(at.map(({ p }, i) => [p.assetId, steps[i]! / sum]))
 }
 
+/**
+ * A reel that is one thing from its opening to its end: it gets quicker up to one that is held,
+ * stops there, and is calm again by the last.
+ */
+function built(
+  reel: ReelRead,
+  turn: number,
+  ordered: (pool: ReelPicture[], first: ReelPicture | undefined) => ReelPicture[],
+  /** The one after the held one is a stop of its own. */
+  two = false,
+): ConceptShot[] {
+  const pool = [...reel.pictures]
+  const last = take(pool, (p) => standing(p.read))
+  // Another take of it begins somewhere else in the same story.
+  const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
+  const line = [...ordered(pool, first), last]
+  const n = line.length
+  // Enough of them build up to something: one is held, and then many are there at once.
+  const middle = Math.round(n * 0.52)
+  const held =
+    n >= HELD_LEAST
+      ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
+      : undefined
+  // Few photos have time enough each: held as long as among many it would stand still.
+  const calm = n > 14 ? 1 : 0.7
+  return line.map((p, i): ConceptShot => {
+    // Faster and faster up to the one that is held, and from the quickest back to calm.
+    const build =
+      held === undefined
+        ? 1
+        : i < held
+          ? 1.5 - (0.8 * i) / held
+          : 0.65 + (0.6 * (i - held)) / (n - held)
+    return {
+      assetId: p.assetId,
+      part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
+      weight: i === 0 ? 2.1 : i === held ? 3 * calm : two && i - 1 === held ? 2.6 * calm : build,
+    }
+  })
+}
+
 const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   // What happened, in the order it happens: a few chapters, each entered on a wider picture.
   chapters: {
@@ -595,28 +638,7 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
       const suits = mood && mood.share > 0.2 && HANDMADE.has(mood.mood) ? 0.1 : 0
       return clamp(0.46 + 0.3 * Math.min(1, paper.cut / stills) + suits, 0, 0.85)
     },
-    shots: (reel, _tempo, turn) => {
-      const pool = [...reel.pictures]
-      const last = take(pool, (p) => standing(p.read))
-      // Another take of it begins somewhere else in the same story.
-      const first = pool[hashSeed(`${turn}|handmade`) % pool.length]
-      const line = [...chained(pool, first), last]
-      const n = line.length
-      // Enough of them build up to something: one is held, and then many are there at once.
-      const middle = Math.round(n * 0.52)
-      const held =
-        n >= HELD_LEAST
-          ? [0, -1, 1].map((d) => middle + d).find((i) => !line[i]!.moving && !line[i + 1]!.moving)
-          : undefined
-      return line.map((p, i): ConceptShot => {
-        const build = held === undefined ? 1 : i < held ? 1.1 : 0.9
-        return {
-          assetId: p.assetId,
-          part: i === 0 ? 'open' : i === n - 1 ? 'close' : i === held ? 'peak' : 'build',
-          weight: i === 0 ? 2.1 : i === held ? 2.4 : i - 1 === held ? 2.2 : build,
-        }
-      })
-    },
+    shots: (reel, _tempo, turn) => built(reel, turn, chained, true),
   },
 }
 
@@ -653,7 +675,7 @@ const USUAL: Readonly<Record<ConceptId, number>> = {
   collage: 0,
 }
 /** So many reels go by before an idea comes back, as long as others suit the pictures. */
-const AGAIN = 3
+const AGAIN = 4
 /** One that suits less than this never comes first for the sake of variety. */
 const FIT_LEAD = 0.42
 
@@ -761,7 +783,7 @@ const strongEnds = (
 ): ConceptShot[] => {
   const n = shots.length
   const out = [...shots]
-  if (id !== 'collage' || n < 4) return out
+  if (!THROUGH.has(id) || n < 4) return out
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const swap = (a: number, b: number): void => {
     const [x, y] = [out[a]!, out[b]!]
@@ -821,7 +843,7 @@ const TAKES = 5
  */
 const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
   const n = given.shots.length
-  if (!take || given.id !== 'collage' || n < 6) return given
+  if (!take || !THROUGH.has(given.id) || n < 6) return given
   const read = new Map(reel.pictures.map((p) => [p.assetId, p]))
   const apt = aptIn(reel)
   const worth = (id: string): number => {
@@ -1273,10 +1295,10 @@ export function applyConcept(
   if (!creative || byAsset.size !== plan.moments.length) return undefined
   if (byAsset.size !== given.shots.length || !given.shots.every((s) => byAsset.has(s.assetId)))
     return undefined
-  const formed = given.id !== 'collage' && target / given.shots.length >= FORM_LEAST
+  const formed = !THROUGH.has(given.id) && target / given.shots.length >= FORM_LEAST
   const turns = formed
     ? turnsOf(given, reel)
-    : given.id === 'collage'
+    : THROUGH.has(given.id)
       ? given.shots.flatMap((s, i) => (s.part === 'peak' ? [i] : []))
       : []
   const weights = formed
@@ -1354,8 +1376,22 @@ export function applyConcept(
       direction,
     }
   })
-  const { montage: _montage, wrapOpening: _wrap, revealAt: _reveal, ...rest } = creative
+  const {
+    montage: _montage,
+    wrapOpening: _wrap,
+    revealAt: _reveal,
+    riseAt: _rise,
+    ...rest
+  } = creative
   const peak = concept.shots.findIndex((s) => s.part === 'peak')
+  const slots = concept.shots.map((s) => each * s.weight)
+  // So many by hand end on a wall of them that needs its time, where the others have enough.
+  if (concept.id === 'collage' && slots.length >= WALL) {
+    const quick = each < 0.55 * SEC ? 0.27 * SEC : 0.5 * SEC
+    const end = clamp(target - 3 * SEC - quick * (slots.length - 4), 1.2 * SEC, 2.4 * SEC)
+    const rest = slots.slice(0, -1).reduce((a, b) => a + b, 0)
+    slots[slots.length - 1] = (end * rest) / (target - end)
+  }
   return {
     ...plan,
     moments,
@@ -1372,14 +1408,16 @@ export function applyConcept(
       },
       template: {
         slots: concept.shots.map((s, i, all) => ({
-          duration: Math.round(each * s.weight),
+          duration: Math.round(slots[i]!),
           // It opens, stops and ends for longer than the others are up, on beats or between them.
-          ...(concept.id === 'collage' && (s.weight > 1.5 || i === all.length - 1)
+          ...(THROUGH.has(concept.id) && (s.weight > 1.5 || i === all.length - 1)
             ? { firm: true }
             : {}),
         })),
       },
       ...(peak >= 2 && concept.id === 'chapters' ? { revealAt: peak } : {}),
+      // The page of many after the one that is held: where a song opens up, if it says so.
+      ...(peak >= 2 && concept.id === 'collage' ? { riseAt: peak + 1 } : {}),
     },
   }
 }
