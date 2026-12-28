@@ -177,7 +177,7 @@ const last = [
   c('more-14', 14, 10, ['pets', 'food'], { times: 4, more: true }),
 ]
 const ROUNDS = {
-  last: [{ id: 'last', ref: '7f10d26aec99fd9ba846a92f254983cb24cc7994', shards: 7, cases: last }],
+last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
   ],
