@@ -60,8 +60,9 @@ describe.skipIf(!tools)('the header of a photo', () => {
   })
 
   it('leaves to ffprobe what it does not know', async () => {
-    const gray = await make('gray.jpg', ['-pix_fmt', 'gray'])
-    expect(photoFromHeader(await readFile(gray))).toBeUndefined()
+    // Only light, no colours. (Not every FFmpeg writes one.)
+    const gray = Buffer.from('ffd8ffc0000b080010001001011100ffda0008', 'hex')
+    expect(photoFromHeader(gray)).toBeUndefined()
     const deep = await make('deep.png', ['-pix_fmt', 'rgb48be'])
     expect(photoFromHeader(await readFile(deep))).toBeUndefined()
     const webp = await make('a.webp', [])
