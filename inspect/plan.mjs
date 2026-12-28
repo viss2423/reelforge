@@ -247,7 +247,7 @@ const longFew = [
   c('colours-15-5b', 15, 5, ['hike', 'pets', 'wedding'], { words: 'colours', people: true }),
 ]
 const ROUNDS = {
-  longfew: [{ id: 'full', ref: process.env.APP_REF ?? '1b9be6197adeba58346a4c41aa1bbdde49f872f3', shards: 4, cases: longFew }],
+  longfew: [{ id: 'full', ref: process.env.APP_REF ?? '5cb7910b62cc498e54bb7e0d659d7e9a49323efe', shards: 4, cases: longFew }],
   full: [{ id: 'full', ref: process.env.APP_REF ?? 'e9c178c07ebb60e07c645c48b73f9dd0a50a636d', shards: 5, cases: full }],
   try: [
     { id: 'after', ref: '7f8f873994d46f068788029ecc418fe726b46cad', shards: 4, cases: half },
