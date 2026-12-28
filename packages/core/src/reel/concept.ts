@@ -351,6 +351,41 @@ const timesOf = (reel: ReelRead): ReadonlyMap<string, number> | undefined => {
   return new Map(at.map(({ p }, i) => [p.assetId, steps[i]! / sum]))
 }
 
+/** A run of prints can trace the colour wheel, or go from light to dark on a monochrome roll. */
+const printFit = (reel: ReelRead): number => {
+  const hues = reel.pictures.flatMap((p) => signature(p.read) ?? [])
+  const n = reel.pictures.length
+  if (!hues.length && reel.pictures.every((p) => p.read.seen && !p.moving)) {
+    const range = deviation(reel.pictures.map((p) => p.read.brightness))
+    return range < 0.12 ? 0 : Math.min(0.65, 0.32 + range)
+  }
+  if (hues.length < n * 0.75) return 0
+  // Circular variance: two reds either side of zero are neighbours. One vivid
+  // colour makes a good field but cannot tell as much as a trip around the wheel.
+  const radians = hues.map(({ h }) => (h * Math.PI) / 180)
+  const variety = 1 - Math.hypot(mean(radians.map(Math.cos)), mean(radians.map(Math.sin)))
+  const strong = mean(hues.map((h) => h.weight))
+  const wheel = new Set(hues.map((h) => Math.floor(h.h / 45))).size
+  return Math.min(0.55 + 0.35 * variety, 0.05 + 1.3 * strong + 0.09 * wheel)
+}
+
+const printOrder = (reel: ReelRead, turn: number): ReelPicture[] => {
+  const hues = new Map(reel.pictures.map((p) => [p, signature(p.read)?.h]))
+  if (reel.pictures.every((p) => hues.get(p) === undefined)) {
+    const line = reel.pictures.toSorted((a, b) => a.read.brightness - b.read.brightness)
+    return turn % 2 || line[0]!.read.brightness < DARK ? line.reverse() : line
+  }
+  const hue = (p: ReelPicture): number => hues.get(p) ?? 0
+  const wheel = reel.pictures.toSorted((a, b) => hue(a) - hue(b))
+  const n = wheel.length
+  // Begin after the widest gap, so the colours never jump.
+  const at = wheel
+    .map((p, i) => ({ i, gap: hueGap(hue(p), hue(wheel[(i + n - 1) % n]!)) }))
+    .toSorted((a, b) => b.gap - a.gap)[0]!.i
+  const line = [...wheel.slice(at), ...wheel.slice(0, at)]
+  return turn % 2 ? line.reverse() : line
+}
+
 const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   // What happened, in the order it happens: a few chapters, each entered on a wider picture.
   chapters: {
@@ -451,23 +486,10 @@ const IDEAS: Readonly<Record<ConceptId, Idea>> = {
   },
   // Colour leads: one shade hands over to the next, on an even beat.
   colours: {
-    fit: (reel) => {
-      const hues = reel.pictures.flatMap((p) => signature(p.read) ?? [])
-      if (hues.length < reel.pictures.length * 0.75) return 0
-      const strong = mean(hues.map((h) => h.weight))
-      const wheel = new Set(hues.map((h) => Math.floor(h.h / 45))).size
-      return clamp(0.05 + 1.3 * strong + 0.09 * wheel, 0, 0.9)
-    },
+    fit: printFit,
     shots: (reel, tempo, turn) => {
-      const hue = (p: ReelPicture): number => signature(p.read)?.h ?? 0
-      const wheel = reel.pictures.toSorted((a, b) => hue(a) - hue(b))
-      const n = wheel.length
-      // Begin after the widest gap, so the colours never jump.
-      const at = wheel
-        .map((p, i) => ({ i, gap: hueGap(hue(p), hue(wheel[(i + n - 1) % n]!)) }))
-        .toSorted((a, b) => b.gap - a.gap)[0]!.i
-      const line = [...wheel.slice(at), ...wheel.slice(0, at)]
-      if (turn % 2) line.reverse()
+      const line = printOrder(reel, turn)
+      const n = line.length
       return line.map((p, i) => ({
         assetId: p.assetId,
         part: i === 0 ? 'open' : i === n - 1 ? 'close' : 'build',
@@ -867,6 +889,33 @@ const anotherTake = (given: Concept, reel: ReelRead, take: number): Concept => {
 /** The ideas that need no more than views of a photo or two. */
 const FEW: ReadonlySet<ConceptId> = new Set(['chapters', 'colours', 'closer', 'match', 'pulse'])
 
+/** Picture evidence alone, before requests, recent edits and the seed break ties. */
+export function ideaFits(
+  reel: ReelRead,
+  o: ConceptRequest,
+): Readonly<Partial<Record<ConceptId, number>>> {
+  const fits: Partial<Record<ConceptId, number>> = {}
+  if (!reel.pictures.length) return fits
+  const stills = reel.pictures.some((p) => p.moving)
+    ? reel.pictures.filter((p) => !p.moving).length
+    : Infinity
+  // Parts of one, two or three photos (reel/views.ts): most ideas can be made of them.
+  const few = reel.pictures.every((p) => p.group < 0)
+  const least = (id: ConceptId): number =>
+    few && FEW.has(id) && (id !== 'match' || reel.pictures.every((p) => canPin(p.read))) ? 0.45 : 0
+  // A pile of one and the same photo looks like a mistake.
+  const single = few && new Set(reel.pictures.map((p) => p.group)).size < 2
+  for (const id of CONCEPT_IDS) {
+    if (single && id === 'collage') continue
+    const fit = Math.max(
+      least(id),
+      IDEAS[id].fit(reel, o) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0),
+    )
+    if (fit >= FIT_MIN) fits[id] = fit
+  }
+  return fits
+}
+
 /** Every idea that suits these pictures, best first: "Try another" goes down this list. */
 export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
   const mood = moodOfReel(reel, o.words)
@@ -882,9 +931,7 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
         : c.concept.fit < FIT_LEAD && !c.asked
           ? 8
           : c.again
-  const stills = reel.pictures.some((p) => p.moving)
-    ? reel.pictures.filter((p) => !p.moving).length
-    : Infinity
+  const fits = ideaFits(reel, o)
   /**
    * One of the last reels had it: only after all others that suit, the latest of them last of
    * all. Never the same twice running, however well it suits.
@@ -893,22 +940,13 @@ export function makeConcepts(reel: ReelRead, o: ConceptRequest): Concept[] {
     const at = (o.recent ?? []).slice(0, AGAIN).indexOf(id)
     return at < 0 ? 0 : AGAIN - at
   }
-  // Parts of one, two or three photos (reel/views.ts): most ideas can be made of them.
   const few = reel.pictures.every((p) => p.group < 0)
-  const least = (id: ConceptId): number =>
-    few && FEW.has(id) && (id !== 'match' || reel.pictures.every((p) => canPin(p.read))) ? 0.45 : 0
-  // A pile of one and the same photo looks like a mistake.
-  const single = few && new Set(reel.pictures.map((p) => p.group)).size < 2
   // Of so few none is up for long, nor gone in a moment.
   const evenly = (shots: ConceptShot[]): ConceptShot[] =>
     few ? shots.map((x) => ({ ...x, weight: clamp(x.weight, 0.85, 1.3) })) : shots
   return CONCEPT_IDS.flatMap((id) => {
-    if (single && id === 'collage') return []
-    const fit = Math.max(
-      least(id),
-      IDEAS[id].fit(reel, o) - (stills < PHOTOS_FOR[id] ? NO_FORM : 0),
-    )
-    if (fit < FIT_MIN) return []
+    const fit = fits[id]
+    if (fit === undefined) return []
     const asked = o.words && IDEA_WORDS[id].test(o.words) ? 0.5 : 0
     const suits = STYLE_IDEAS[o.style]?.includes(id) ? 0.15 : 0
     // Sets that suit two ideas equally do not always get the same one.
