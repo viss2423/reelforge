@@ -263,31 +263,32 @@ const sides = [
   c(`${id}-8`, 8, 30, [], { ids: OF_IDEA[id + 8] ?? SIDES.slice(0, 8), words }),
   c(`${id}-14`, 14, 10, [], { ids: OF_IDEA[id + 14] ?? SIDES, words }),
 ])
+const handmade = { words: 'handmade collage' }
+const comparePages = [
+  c('food-5', 5, 5, ['food'], handmade),
+  c('wedding-5', 5, 10, ['wedding'], { ...handmade, people: true }),
+  c('food-15', 15, 5, ['food', 'beach'], handmade),
+  c('wedding-14', 14, 10, ['wedding', 'beach'], { ...handmade, people: true }),
+]
 const ROUNDS = {
   try: [
     {
-      id: 'prints',
-      ref: 'e730fa47ee5758058dee61dbcd4f0bfd20fe28a7',
-      shards: 2,
+      id: 'pages',
+      ref: 'd012032f5c3606572cb1764f6ab37f1888b72552',
+      shards: 3,
       cases: [
-        c('closer-40', 40, 10, S, { words: 'details' }),
-        c('colours-14', 14, 10, ['beach', 'food'], { words: 'colours' }),
-        c('closer-15', 15, 5, ['pets', 'hike'], { words: 'details' }),
-        c('colours-15', 15, 5, ['wedding', 'food'], { words: 'colours' }),
-        ...sides.slice(0, 2),
+        ...comparePages,
+        c('full-40', 40, 10, S, handmade),
+        c('dark-8', 8, 15, ['night'], handmade),
+        ...sides.slice(0, 1),
+        ...half.slice(0, 1),
       ],
     },
     {
-      id: 'fit',
-      ref: 'dbfa811a49966bd8b1a93da1c2f5357df7065609',
+      id: 'plain',
+      ref: '0b208f21765f96af97a8ebbca37665991ef14d38',
       shards: 2,
-      cases: [
-        c('food-15', 15, 5, ['food', 'night']),
-        c('beach-15', 15, 5, ['beach']),
-        c('mixed-8', 8, 15, S, { shape: 'mixed' }),
-        c('wedding-14', 14, 10, ['wedding'], { people: true }),
-        ...half.slice(0, 2),
-      ],
+      cases: comparePages,
     },
   ],
   last: [
