@@ -63,6 +63,13 @@ import {
 import { createFramePlan, TimelineIndex, type Slot, type VisualClip } from './timeline/resolve.ts'
 import { sourceRateAt, sourceTimeAt } from './timeline/sourceTime.ts'
 
+/**
+ * A frame this much (ms) before its deadline is the one meant: half a refresh at 120 Hz. iPhones
+ * tell the time of a frame in whole milliseconds and a little off, and the frame after it would
+ * come a whole refresh late: pictures 50 and 17 ms apart in turn instead of 33.
+ */
+const EARLY_MS = 4
+
 /** Decode-ahead horizon while playing (us). */
 const PLAY_HORIZON_US = 1_000_000
 /** Look-ahead while paused: pre-roll the next clip's first frame for instant play. */
@@ -922,12 +929,16 @@ class Engine implements PreviewEngine {
     // the deadline. Advance from the previous deadline to avoid refresh jitter.
     if (this.#touch && this.#playing) {
       const interval = 1000 / (this.#project?.settings.fps ?? 30)
-      if (!this.#waiting && !this.#dirty && now + 0.5 < this.#nextPaint) {
+      const atOnce = this.#waiting || this.#dirty
+      const late = now - this.#nextPaint
+      if (!atOnce && late < -EARLY_MS) {
         this.#raf = requestAnimationFrame(this.#frame)
         return
       }
-      const reset = this.#dirty || this.#waiting || now - this.#nextPaint >= interval
-      this.#nextPaint = (reset ? now : this.#nextPaint) + interval
+      if (atOnce || late >= interval) this.#nextPaint = now
+      // Follows a display that is not exactly at 60: the deadline stays in the middle.
+      else if (late <= EARLY_MS) this.#nextPaint += late * 0.1
+      this.#nextPaint += interval
     }
     const dt = this.#lastFrameAt ? now - this.#lastFrameAt : 0
     this.#lastFrameAt = now

@@ -30,6 +30,7 @@ vi.mock('./gl/compositor.ts', async (orig) => ({
   Compositor: class {
     stats = { uploads: 0, draws: 0 }
     begin() {}
+    sweep() {}
     clear() {}
     layer = fake.layer
     transition() {}
@@ -494,10 +495,13 @@ it('lets the sound join from a new device, whose clock starts at zero', () => {
 })
 
 /** A clip with its picture ready, whose song is what the test is about. */
-const songReel = () => {
+const songReel = (phone = false) => {
   const now = vi.spyOn(performance, 'now').mockReturnValue(1000)
+  if (phone) vi.stubGlobal('matchMedia', () => ({ matches: true }))
   const h = harness()
-  h.engine.setProject(project([mainTrack([video()])]), { a1: asset() })
+  h.engine.setProject(project([mainTrack([video(phone ? { duration: 10_000_000 } : {})])]), {
+    a1: asset(),
+  })
   h.frame()
   // Only frames the player asked for: one it forgot to ask for is a reel that hangs.
   const asked = vi.mocked(requestAnimationFrame).mock.calls
@@ -654,6 +658,37 @@ it('stops and says so when the next part of the song cannot be fetched', () => {
     expect(engine.playing).toBe(false)
     expect(engine.soundUnavailable).toBe(true)
     expect(engine.time).toBeLessThan(fake.dry)
+  } finally {
+    end()
+  }
+})
+
+it.each([
+  ['60 Hz', 60, 0],
+  ['60 Hz, a little off', 60, 1.5],
+  ['59.94 Hz', 59.94, 0.5],
+  ['30 Hz (low power)', 30, 0],
+  ['120 Hz', 120, 0],
+])('pictures follow each other evenly on an iPhone, which tells whole ms: %s', (_, hz, off) => {
+  const { engine, at, end } = songReel(true)
+  try {
+    // Wherever between two milliseconds playing begins.
+    for (let part = 0; part < 1; part += 0.1) {
+      engine.seek(0)
+      const shown: number[] = []
+      const begin = 10_000 * (1 + part * 10) + part
+      engine.play()
+      for (let k = 0; k < 8 * hz; k++) {
+        const real = begin + (k * 1000) / hz + off * Math.abs(Math.sin(k * 7.3))
+        fake.present.mockClear()
+        at(Math.floor(real))
+        if (fake.present.mock.calls.length > 0 && k > 2) shown.push(begin + (k * 1000) / hz)
+      }
+      engine.pause()
+      const gaps = shown.slice(1).map((t, i) => t - shown[i]!)
+      expect(gaps.length).toBeGreaterThan(230)
+      expect(gaps.filter((g) => Math.abs(g - 1000 / 30) > 1)).toEqual([])
+    }
   } finally {
     end()
   }
