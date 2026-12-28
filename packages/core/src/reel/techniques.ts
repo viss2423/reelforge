@@ -11,7 +11,7 @@
  */
 import { areasIn, ownLayers } from '../ops/clear.ts'
 import { fontSpec, measureText } from '../ass/layout.ts'
-import { coverSize } from '../ops/kenburns.ts'
+import { coverSize, staysIn } from '../ops/kenburns.ts'
 import { clone } from '../ops/errors.ts'
 import { normalizeMainTrack } from '../ops/main.ts'
 import { isMediaClip, mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
@@ -205,6 +205,19 @@ const focusOn = (r: TechniqueRead, pose: Pose): { x: number; y: number } => {
   }
 }
 
+/** Nobody is cut off there who is not when the photo stands still. */
+const isWhole = (r: TechniqueRead, ...poses: readonly Pose[]): boolean => {
+  const b = r.subject
+  return (
+    !b ||
+    staysIn(
+      { x: b.fx, y: b.fy, box: b, people: b.face },
+      r,
+      poses.map(({ s, x, y }) => ({ scale: s, x, y })),
+    )
+  )
+}
+
 /** The picture at scale `s` with its subject in the middle, as far as it reaches. */
 const framed = (r: TechniqueRead, s: number): Pose => {
   const size = coverSize(r.width, r.height)
@@ -231,7 +244,8 @@ const openingOf = (r: TechniqueRead, slot: TechniqueSlot): Pose =>
   canFrame(slot) ? framed(r, 1.02) : poseAt(shotOf(slot).clip, 0)
 /** One slow push on the subject from that frame. */
 const pushFrom = (e: MainLayoutEntry, r: TechniqueRead, pose: Pose, origin: Origin): void => {
-  const end = covering(r, about(pose, 1.05, focusOn(r, pose)))
+  const to = (k: number): Pose => covering(r, about(pose, k, focusOn(r, pose)))
+  const end = isWhole(r, to(1.05)) ? to(1.05) : to(1.015)
   setPoses(e.clip, [
     { t: 0, pose },
     { t: e.clip.duration, pose: end },
@@ -342,8 +356,7 @@ const depth: Technique = {
     // An umbrella, a sign, a boat: lines with the world between them, which then shows twice.
     if (!r.alive) return 0
     // Somebody beside them who would be cut by the edge now is not in the picture any more.
-    const whole = boxOn(r, framed(r, 1))!
-    if (Math.max(0, -b.x0, b.x1 - W) > Math.max(0, -whole.x0, whole.x1 - W) + 20) return 0
+    if (!isWhole(r, framed(r, 1.13))) return 0
     // The smaller one in the background has to stay behind it: both grow from the same feet.
     const { foot, begin, far } = depthPoses(r, b)
     const still = about(begin, far.s / begin.s, foot)
@@ -722,7 +735,13 @@ const matched = (
     const got = focusOn(r, pose)
     return { e, r, pose, miss: Math.hypot(got.x - goal.x, got.y - goal.y) }
   })
-  return out.every((x) => x.miss <= 90) ? out : undefined
+  return out.every(
+    (x) =>
+      x.miss <= 90 &&
+      isWhole(x.r, x.pose, covering(x.r, about(x.pose, 1.09, focusOn(x.r, x.pose)))),
+  )
+    ? out
+    : undefined
 }
 
 /** The camera whips over to where the next subject is. */
@@ -802,32 +821,45 @@ const closer: Technique = {
     // A line was placed off the subject as it stands now.
     if (!slot.free(from, to) || slot.worded(from, to) || closerTimes(slot).length < 2) return 0
     // It has to have something to go to, and the pixels for it.
-    if (deepest(r) < 1.3 || r.subject.w * r.subject.h > 0.45) return 0
+    if (!deepest(r) || r.subject.w * r.subject.h > 0.45) return 0
     return clamp(0.2 + 0.4 * slot.lively + 0.25 * r.confidence, 0, 1)
   },
   apply(_p, slot, { reads, origin }) {
     const e = shotOf(slot)
     const r = reads[e.clip.assetId]
     const times = closerTimes(slot)
-    if (!r || times.length < 2) return false
-    const wide = covering(r, { x: W / 2, y: H / 2, s: 1 })
-    const f = focusOn(r, wide)
-    const to = { x: W / 2, y: H * 0.44 }
-    const at = (k: number): Pose =>
-      covering(r, { s: k, x: to.x + (wide.x - f.x) * k, y: to.y + (wide.y - f.y) * k })
+    const most = r && deepest(r)
+    if (!most || times.length < 2) return false
+    const at = (k: number): Pose => closerAt(r, k)
     const start = { ...at(1.0001), s: 1 }
     setPoses(e.clip, [
       { t: 0, pose: start },
-      { t: times[0]! - e.start, pose: at(Math.sqrt(deepest(r))), easing: 'hold' },
-      { t: times[1]! - e.start, pose: at(deepest(r)), easing: 'hold' },
+      { t: times[0]! - e.start, pose: at(Math.sqrt(most)), easing: 'hold' },
+      { t: times[1]! - e.start, pose: at(most), easing: 'hold' },
     ])
     e.clip.motionOrigin = clone(origin)
     return true
   },
 }
-/** How close the picture's own pixels allow. */
-const deepest = (r: TechniqueRead): number =>
-  Math.min(1.62, 1.8 * Math.min(r.width / W, r.height / H))
+/** `k` times nearer, with the point to look at in the middle. */
+const closerAt = (r: TechniqueRead, k: number): Pose => {
+  const wide = covering(r, { x: W / 2, y: H / 2, s: 1 })
+  const f = focusOn(r, wide)
+  return covering(r, {
+    s: k,
+    x: W / 2 + (wide.x - f.x) * k,
+    y: H * 0.44 + (wide.y - f.y) * k,
+  })
+}
+/** How close the picture's own pixels and everybody in it allow; 0: not enough to be a step. */
+const deepest = (r: TechniqueRead): number => {
+  const sharp = Math.min(1.62, 1.8 * Math.min(r.width / W, r.height / H))
+  return (
+    [1, 0.9, 0.82]
+      .map((k) => k * sharp)
+      .find((k) => k >= 1.3 && isWhole(r, closerAt(r, k), closerAt(r, Math.sqrt(k)))) ?? 0
+  )
+}
 const closerTimes = (slot: TechniqueSlot): Us[] => {
   const { from, to } = clear(slot)
   if (to - from < 1.1 * SEC) return []
