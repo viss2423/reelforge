@@ -212,6 +212,8 @@ export interface ReelPicture {
   moving?: boolean
   /** How whoever it is of is seen where the photo fills the canvas. */
   presence?: Presence
+  /** Only a part of a photo (reel/views.ts). */
+  part?: boolean
   /** When it was taken by the clock there, in ms as if that were Greenwich. */
   taken?: number
 }

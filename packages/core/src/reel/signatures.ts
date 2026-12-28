@@ -31,6 +31,7 @@ import { clone } from '../ops/errors.ts'
 import { insertTextClip } from '../ops/insert.ts'
 import { coverSize } from '../ops/kenburns.ts'
 import { mainTrackLayout, type MainLayoutEntry } from '../ops/project.ts'
+import { isView, isWhole, partOf } from '../ops/part.ts'
 import { fitText, SAFE_ZONE, textBlock } from '../ops/textfit.ts'
 import {
   contrastRatio,
@@ -41,6 +42,7 @@ import {
 } from '../ops/textlayout.ts'
 import type {
   Asset,
+  Crop,
   Easing,
   MediaClip,
   Origin,
@@ -67,6 +69,8 @@ import {
   wholeFrame,
   type Pose,
 } from './layers.ts'
+import { isAlive } from './views.ts'
+import { around, tooWide } from './around.ts'
 import { collage } from './collage.ts'
 import { readAt } from './film.ts'
 import { hueOf, sameMoment, type PictureRead } from './read.ts'
@@ -117,6 +121,8 @@ export interface Shot {
   moving: boolean
   /** Shown in a way the geometry here does not cover: no form goes on it. */
   fixed: boolean
+  /** The part of its photo the shot shows, when that is not all of it. */
+  view?: Crop
   /** Takes of one moment, and a photo that was added twice, have the same number. */
   moment: number
 }
@@ -131,17 +137,43 @@ export const SEEN: Us = 500_000
 
 /* ------------------------------------------------------------------ pieces of pictures */
 
+/** A part of what the shot shows, as a part of the photo: the shot may show only a part itself. */
+const within = (s: Shot, c: Crop): Crop => {
+  const v = s.view
+  if (!v) return c
+  const [w, h] = [1 - v.left - v.right, 1 - v.top - v.bottom]
+  return {
+    left: v.left + c.left * w,
+    right: v.right + c.right * w,
+    top: v.top + c.top * h,
+    bottom: v.bottom + c.bottom * h,
+  }
+}
+
+/** The other way round: a part of the photo as a part of what the shot shows. */
+const without = (s: Shot, c: Crop): Crop => {
+  const v = s.view
+  if (!v) return c
+  const [w, h] = [1 - v.left - v.right, 1 - v.top - v.bottom]
+  return {
+    left: (c.left - v.left) / w,
+    right: (c.right - v.right) / w,
+    top: (c.top - v.top) / h,
+    bottom: (c.bottom - v.bottom) / h,
+  }
+}
+
 /** The part of a picture inside `rect`, with the picture standing at `pose`. */
 const windowOn = (c: MediaClip, s: Shot, pose: Pose, rect: Rect): MediaClip => {
   const [w, h] = [s.w * pose.s, s.h * pose.s]
   const u = (x: number): number => clamp((x - pose.x) / w + 0.5, 0, 1)
   const v = (y: number): number => clamp((y - pose.y) / h + 0.5, 0, 1)
-  c.crop = {
+  c.crop = within(s, {
     left: u(rect.x),
     right: 1 - u(rect.x + rect.w),
     top: v(rect.y),
     bottom: 1 - v(rect.y + rect.h),
-  }
+  })
   c.fit = 'contain'
   setPoses(c, [{ t: 0, pose: placed(rect) }])
   return c
@@ -261,6 +293,8 @@ const isPlainVideo = (c: MediaClip): boolean =>
 export class Stage {
   readonly shots: readonly Shot[]
   readonly touched = new Set<string>()
+  /** The shot each layer is a picture of. */
+  readonly of = new Map<string, Shot>()
   readonly fps: number
   /** The title, for the form to set. */
   readonly title: string | undefined
@@ -283,7 +317,9 @@ export class Stage {
     this.fps = p.settings.fps
     this.shots = mainTrackLayout(p).flatMap((e): Shot[] => {
       const c = e.clip
-      const a = run.assets[c.assetId]
+      const own = run.assets[c.assetId]
+      const view = c.type === 'image' && isView(c) && !isWhole(c.crop) ? c.crop : undefined
+      const a = own && view ? partOf(own, view) : own
       if ((c.type !== 'image' && c.type !== 'video') || !a?.width || !a.height) return []
       const size = coverSize(a.width, a.height)
       const moving = c.type === 'video'
@@ -291,6 +327,9 @@ export class Stage {
       const read = moving ? readAt(a, c.in, c.in + Math.round(c.duration * c.speed)) : a.read
       const subject = read?.subject ?? (moving ? undefined : a.subject)
       const focus = moving ? undefined : a.subject
+      // In a band across one of so few photos it is the head that has to be there.
+      const high =
+        c.view && focus && isAlive(a) ? Math.min(focus.fy, focus.y + 0.22 * focus.h) : undefined
       return [
         {
           e,
@@ -299,8 +338,9 @@ export class Stage {
           w: size.w,
           h: size.h,
           fx: focus?.fx ?? (subject ? subject.x + subject.w / 2 : 0.5),
-          fy: focus?.fy ?? (subject ? subject.y + subject.h / 2 : 0.45),
+          fy: high ?? focus?.fy ?? (subject ? subject.y + subject.h / 2 : 0.45),
           ...(subject ? { subject } : {}),
+          ...(view ? { view } : {}),
           moving,
           fixed: moving && !isPlainVideo(c),
           moment: 0,
@@ -308,7 +348,12 @@ export class Stage {
       ]
     })
     for (const [i, s] of this.shots.entries()) {
-      const twin = this.shots.slice(0, i).find((x) => sameMoment(x.read, s.read))
+      // Parts of one photo are one picture as well.
+      const twin = this.shots
+        .slice(0, i)
+        .find(
+          (x) => sameMoment(x.read, s.read) || (!!s.clip.view && x.clip.assetId === s.clip.assetId),
+        )
       s.moment = twin ? twin.moment : i
     }
   }
@@ -380,6 +425,9 @@ export class Stage {
 
   layer(s: Shot, name: string, from: Us, to: Us): MediaClip {
     const c = layerOf(s.clip, name, this.run.origin, from, to - from)
+    this.of.set(c.id, s)
+    // (`windowOn` takes a part of that part.)
+    if (s.view) c.crop = { ...s.view }
     if (s.moving) {
       // In step with the shot below, and on from its end when that is over.
       const { speed } = s.clip
@@ -389,6 +437,17 @@ export class Stage {
       c.in = Math.max(0, Math.min(at, Math.floor(all - (to - from) * speed)))
     }
     return c
+  }
+
+  /** The part of a layer's picture inside `rect`, with the picture standing at `pose`. */
+  window(c: MediaClip, s: Shot, pose: Pose, rect: Rect): MediaClip {
+    return windowOn(c, s, pose, rect)
+  }
+
+  /** A title is over it. */
+  titled(s: Shot): boolean {
+    const hook = this.#hook()
+    return !!hook && hook.start < s.e.end && hook.start + hook.duration > s.e.start
   }
 
   /** Where the shot's own picture is at a time of the reel. */
@@ -842,7 +901,12 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
     const end = st.pose(s, to)
     const part = Math.min(1, 0.8 / (s.w / s.h))
     const middle = clamp(0.5 + (W / 2 - end.x) / (s.w * end.s), part / 2, 1 - part / 2)
-    c.crop = { left: middle - part / 2, right: 1 - middle - part / 2, top: 0, bottom: 0 }
+    c.crop = within(s, {
+      left: middle - part / 2,
+      right: 1 - middle - part / 2,
+      top: 0,
+      bottom: 0,
+    })
     c.fit = 'contain'
     const [w, h] = [s.w * part, s.h]
     /** What `contain` makes of the cropped picture before it is scaled. */
@@ -1232,7 +1296,9 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
     const long = Math.min(end, to) - Math.max(0, from)
     if (long <= 0) return
     const pose = c ? poseAt(c, c.duration) : st.pose(s, from)
-    const { left, right, top, bottom } = c?.crop ?? { left: 0, right: 0, top: 0, bottom: 0 }
+    const { left, right, top, bottom } = c
+      ? without(s, c.crop)
+      : { left: 0, right: 0, top: 0, bottom: 0 }
     const [u, v] = [1 - left - right, 1 - top - bottom]
     if (u <= 0 || v <= 0) return
     // `contain`: a layer is as high as its cut-out part, in the shape it was given.
@@ -1247,7 +1313,7 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
       return { x: seen.x + x0 * w, y: seen.y + y0 * h, w: (x1 - x0) * w, h: (y1 - y0) * h }
     }
     const share = long / to
-    const f = st.run.assets[s.clip.assetId]?.subject
+    const f = s.view ? undefined : st.run.assets[s.clip.assetId]?.subject
     const b = f ?? s.subject
     if (b) {
       const half = 0.28 * Math.min(b.w * s.w, b.h * s.h)
@@ -1274,9 +1340,11 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
     if (!over.length) add(s, undefined, s.e.start, s.e.end)
     else if (bare < s.e.end - 40_000) add(s, undefined, bare, s.e.end)
     for (const c of over) {
-      const own = st.shots.find(
-        (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
-      )
+      const own =
+        st.of.get(c.id) ??
+        st.shots.find(
+          (x) => x.clip.type === c.type && 'assetId' in c && x.clip.assetId === c.assetId,
+        )
       if (own && c.type === 'image') add(own, c, c.start, c.start + c.duration)
     }
   }
@@ -1568,6 +1636,26 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
   const st = new Stage(p, run, !!sign.words)
   const all = mainTrackLayout(p)
   if (st.shots.length !== all.length || all.length < 4) return new Set()
+  // One photo, or two or three, seen several times each.
+  const few = st.shots.some((s) => s.clip.view)
+  const alone = few && st.shots.every((s) => s.moment === 0)
+  if (few && sign.id !== 'collage') {
+    // Forms of several pictures need several, and bands go through heads.
+    const heads = st.shots.some((s) => isAlive(st.run.assets[s.clip.assetId]!))
+    const bands = sign.id === 'pulse' || sign.id === 'chapters'
+    if (
+      !alone &&
+      !sign.fast &&
+      !(bands && heads) &&
+      !st.shots.some((s) => tooWide(st.run.assets[s.clip.assetId]!))
+    )
+      FORMS[sign.id](
+        st,
+        sign.turns.flatMap((i) => (i > 0 && i < st.shots.length - 1 ? (st.shots[i] ?? []) : [])),
+      )
+    around(st, sign.id, (sign.seed ?? 0) + (sign.take ?? 0), alone)
+    return st.touched
+  }
   // Made of its own pictures, it runs through the whole reel at any pace.
   if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0], sign.take)
   // Without room for it at the opening there is none later either: it would come from nowhere.

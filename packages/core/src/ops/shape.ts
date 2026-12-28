@@ -106,6 +106,7 @@ const recrop = (clips: readonly MediaClip[], was: PictureSize, now: PictureSize)
       right: r6(1 - left - (p.w / w) * nw),
       bottom: r6(1 - top - (p.h / h) * nh),
     }
+    if (c.view) c.view = { ...c.crop }
   }
 }
 
