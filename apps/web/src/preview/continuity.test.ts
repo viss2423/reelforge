@@ -3,7 +3,7 @@ import type { Asset } from '@reelforge/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPreviewEngine } from './engine.ts'
 import { createMediaStats } from './media/source.ts'
-import { asset, mainTrack, project, video } from './test/model.ts'
+import { asset, image, mainTrack, project, track, video } from './test/model.ts'
 
 const fake = vi.hoisted(() => ({
   play: vi.fn<(t: number) => void>(),
@@ -656,5 +656,28 @@ it('stops and says so when the next part of the song cannot be fetched', () => {
     expect(engine.time).toBeLessThan(fake.dry)
   } finally {
     end()
+  }
+})
+
+it('draws nothing that a page lies over, and all of it again after the page', () => {
+  const { engine, frame } = harness()
+  try {
+    const photo = asset({ id: 'img1', kind: 'image' })
+    const over = (assetId: string, backdrop?: string) =>
+      track('overlay', [image({ assetId, duration: 500_000, ...(backdrop ? { backdrop } : {}) })])
+    const tracks = [mainTrack([video()]), over('low'), over('first', '#445566'), over('second')]
+    const assets = Object.fromEntries(
+      ['low', 'first', 'second'].map((id) => [id, { ...photo, id }]),
+    )
+    engine.setProject(project(tracks), { a1: asset(), ...assets })
+    frame()
+    expect(pictures()).toEqual(['first@2304', 'second@2304'])
+    expect(engine.stats?.frameExact).toBe(true)
+    fake.layer.mockClear()
+    engine.seek(700_000)
+    frame()
+    expect(pictures()).toEqual(['a1'])
+  } finally {
+    engine.destroy()
   }
 })
