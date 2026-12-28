@@ -1306,3 +1306,10 @@ describe('Asking for it in the chat', () => {
     expect(r.steps.map((s) => s.do)).toEqual(expect.arrayContaining(['auto_edit', 'length']))
   })
 })
+
+it('holds each of forty handmade photos for at least 150 ms when ten seconds are available', () => {
+  const { shots } = whole(undefined, { n: 40, seconds: 10 })
+  expect(shots).toHaveLength(40)
+  expect(shots.at(-1)!.end).toBe(10 * SEC)
+  expect(Math.min(...shots.map((s) => s.end - s.start))).toBeGreaterThanOrEqual(150_000)
+})

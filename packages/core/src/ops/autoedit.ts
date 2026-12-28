@@ -664,6 +664,7 @@ export function assembleAutoEdit(
         slots,
         creative.revealAt ?? (rise === undefined ? undefined : creative.riseAt),
         rise,
+        creative.signature?.id === 'collage',
       )
       ending = r.ending
       beatSynced = !grid.synthetic
@@ -1215,6 +1216,7 @@ function planCreative(
   slots?: Slots,
   revealAt?: number,
   rise?: Us,
+  handmade = false,
 ): {
   ending: 'phrase' | 'bar' | 'beat'
   punched: MediaClip[]
@@ -1253,8 +1255,14 @@ function planCreative(
       ? style.encore! * SEC * 0.7
       : ((style.minShot + style.maxShot) / 2) * 0.8
   const minTotal = Math.min(target, photos * hold)
+  // Quarter beats can be too brief to read a print. Reserve 150 ms per photo
+  // only when that still leaves a quarter of the reel for longer holds.
+  const minHold =
+    handmade && photos === clips.length && target >= 200_000 * photos
+      ? Math.max(frame, 150_000)
+      : frame
   let plan = durations
-    ? planEveryShot(ask(clips), grid, target, { durations, min: frame })
+    ? planEveryShot(ask(clips), grid, target, { durations, min: minHold })
     : planShots(ask(clips), grid, style, rng, { target, minTotal })
   // The style's pace has no room for all of them: a faster pace, never fewer photos.
   if (plan.shots.length < clips.length) {
