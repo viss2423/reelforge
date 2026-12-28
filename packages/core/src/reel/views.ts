@@ -13,6 +13,8 @@ import { LIVING, REEL_MIN } from './read.ts'
 export const VIEWS_MOST = 8
 /** About so long each of them is up: a few clear ones say more than many alike. */
 const EACH: Us = 2_000_000
+/** In a long reel they may come back, rather than one of them being up for longer than this. */
+const LONGEST: Us = 5_000_000
 
 /** A part shown full screen is not enlarged more than this. */
 const SHARP = 1.15
@@ -160,7 +162,11 @@ export function inViews<M extends AutoEditMoment>(
   const parts = photos.map((a) => viewsOf(a!))
   // Where there is not much to see, a longer reel stays longer on it: never many alike.
   const much = moments.length + 4 + parts.flat().length
-  const n = clamp(Math.round(target / EACH), REEL_MIN, Math.min(VIEWS_MOST, much))
+  const most = Math.max(
+    Math.min(VIEWS_MOST, much),
+    target > VIEWS_MOST * LONGEST ? Math.min(Math.ceil(target / LONGEST), much + 4) : 0,
+  )
+  const n = clamp(Math.round(target / EACH), REEL_MIN, most)
   const left = parts.map(([near, ...others]) => {
     // The nearest one is always there, the others take turns.
     const k = others.length ? seed % others.length : 0
@@ -178,8 +184,8 @@ export function inViews<M extends AutoEditMoment>(
         count++
       }
   // Photo after photo: first all of each, then nearer.
-  const most = Math.max(...seen.map((v) => v.length))
-  const out = Array.from({ length: most }, (_, k) => seen.flatMap((v) => v[k] ?? [])).flat()
+  const rounds = Math.max(...seen.map((v) => v.length))
+  const out = Array.from({ length: rounds }, (_, k) => seen.flatMap((v) => v[k] ?? [])).flat()
   return back ? [...out, { ...moments[0]!, role: 'payoff', view: NONE }] : out
 }
 
