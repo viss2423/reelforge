@@ -178,14 +178,14 @@ const last = [
 ]
 /** Eight photos in half a minute: does anything stand still? On the version before and after. */
 const half = [
+  c('chapters-30', 8, 30, ['beach', 'pets'], { words: 'the story of our day' }),
   c('colours-30', 8, 30, ['hike', 'food'], { words: 'colours' }),
-  c('pulse-30', 8, 30, ['wedding', 'beach'], { words: 'rhythm', people: true }),
   c('daylight-30', 8, 30, ['wedding', 'pets'], { words: 'sunset', people: true }),
+  c('pulse-30', 8, 30, ['wedding', 'beach'], { words: 'rhythm', people: true }),
 ]
 const ROUNDS = {
   try: [
-    { id: 'after', ref: '8527532059002b7de6c8504222aa21a940895861', shards: 3, cases: half },
-    { id: 'before', ref: '7f10d26aec99fd9ba846a92f254983cb24cc7994', shards: 3, cases: half },
+    { id: 'after', ref: '571285ffa4950cbe33dd8cbd2fa974e754a041b8', shards: 4, cases: half },
   ],
 last: [{ id: 'last', ref: 'e15eb832168ca2dcf7ad6c1a64474036e6fdd82b', shards: 1, cases: last.filter((x) => x.name === 'more-14') }],
   few: [
