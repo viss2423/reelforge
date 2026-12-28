@@ -19,20 +19,21 @@ import {
   key,
   poseAt,
   PREFIX,
-  RUNS,
   setPoses,
   W,
   wholeFrame,
   type Pose,
 } from './layers.ts'
 import {
+  bands,
   BIG,
   FORMS,
   FULL,
   land,
   paperOf,
-  RUNNING,
+  pile,
   typeOver,
+  wall,
   type Shot,
   type Stage,
 } from './signatures.ts'
@@ -175,22 +176,21 @@ const close = (st: Stage, on: Shot, before: Shot): void => {
   }
 }
 
-/** The picture that filled the canvas becomes the first print of the pile. */
-const shrink = (st: Stage, on: Shot, before: Shot): void => {
-  const own = laidAt(st, on)
-  const c = own.find((x) => st.of.get(x.id) === before)
-  const top = own.at(-1)
-  if (!c || !top || c === top) return
+/** The first print of a pile fills the canvas on the cut and gets smaller until it lies there. */
+const shrink = (st: Stage, on: Shot): void => {
+  const top = laidAt(st, on).at(-1)
+  if (!top) return
   const t = passOf(on)
-  const turn = c.transform.rotation.value
-  setPoses(c, [
-    { t: 0, pose: { x: W / 2, y: H / 2, s: 1 } },
-    { t, pose: poseAt(c, t), easing: 'easeOut' },
-    { t: c.duration, pose: poseAt(c, c.duration) },
+  const [there, last] = [poseAt(top, t), poseAt(top, top.duration)]
+  const at = areaOf(st, top, there)
+  const turn = top.transform.rotation.value
+  const full = Math.max(W / at.w, H / at.h) * 1.02
+  setPoses(top, [
+    { t: 0, pose: { x: W / 2, y: H / 2, s: there.s * full } },
+    { t, pose: there, easing: 'easeOut' },
+    { t: top.duration, pose: last },
   ])
-  c.transform.rotation.keyframes = [key(0, 0), key(t, turn, 'easeOut')]
-  const there = poseAt(top, top.duration)
-  land(top, on, { ...there, y: there.y + H }, { x: 1, y: 0 })
+  top.transform.rotation.keyframes = [key(0, 0), key(t, turn, 'easeOut')]
 }
 
 /** Lays the looks of a mix over the reel. False when there is nothing to lay. */
@@ -207,10 +207,12 @@ export function mixed(st: Stage, parts: readonly MixPart[]): boolean {
       st.only = undefined
       return
     }
-    if (part.look === 'pile' && before && !before.moving) st.tall.add(before)
-    RUNNING[part.look](st, part.from, part.to)
+    // Bands and piles leave the last of the shots they get alone; bands begin on the first one.
+    if (part.look === 'bands') bands(st, shots.slice(part.from - 1, part.to + 1))
+    else if (part.look === 'pile') pile(st, shots.slice(part.from, part.to + 1))
+    else wall(st, shots.slice(part.from, part.to))
     if (part.look === 'wall' && before) close(st, on, before)
-    if (part.look === 'pile' && before && !before.moving) shrink(st, on, before)
+    if (part.look === 'pile' && before) shrink(st, on)
     if (!after || parts.some((x) => x.from === part.to)) return
     if (part.look === 'pile') grow(st, shots[part.to - 1]!, after)
     else open(st, shots[part.to - 1]!, after)
@@ -223,4 +225,3 @@ export function mixed(st: Stage, parts: readonly MixPart[]): boolean {
   if (untold) typeOver(st, BIG.mix)
   return st.touched.size > 0
 }
-void RUNS

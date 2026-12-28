@@ -88,6 +88,11 @@ const fetchVideo = async (
     loose = []
     looseBytes = 0
   }
+  const reset = () => {
+    parts.length = loose.length = looseBytes = got = 0
+    total = undefined
+    etag = null
+  }
   /** One try, from what is here on. */
   const read = async (stop: AbortController): Promise<void> => {
     const part = () => (total ? Math.min(1, got / total) : 0)
@@ -116,13 +121,37 @@ const fetchVideo = async (
         const passing = res.status >= 500 || res.status === 408 || res.status === 429
         throw new (passing ? Error : NoVideoError)(`Download failed (${res.status})`)
       }
-      if (got && res.status !== 206) {
-        // The whole of it again: another file than before, or a proxy that knows no parts.
-        parts.length = loose.length = looseBytes = got = 0
-      }
-      etag = res.headers.get('etag')
+      const tag = res.headers.get('etag')
       const length = Number(res.headers.get('content-length') ?? Number.NaN)
-      if (Number.isFinite(length)) total = got + length
+      let endAt: number | undefined
+      if (res.status === 206) {
+        // Content-Length describes just this response. Only Content-Range says how big
+        // the video is and whether the next bytes actually belong after the ones we have.
+        const range = /^bytes (\d+)-(\d+)\/(\d+)$/i.exec(res.headers.get('content-range') ?? '')
+        const size = Number(range?.[3])
+        endAt = Number(range?.[2]) + 1
+        if (
+          !range ||
+          Number(range[1]) !== got ||
+          endAt <= got ||
+          endAt > size ||
+          (Number.isFinite(length) && length !== endAt - got) ||
+          (total !== undefined && size !== total) ||
+          (etag && tag && etag !== tag)
+        ) {
+          stop.abort()
+          reset()
+          throw new Error('Unexpected video range')
+        }
+        total = size
+        etag = tag ?? etag
+      } else {
+        // A replacement file, or a server that ignored the range.
+        reset()
+        etag = tag
+        if (Number.isFinite(length)) total = length
+        endAt = total
+      }
       const reader = res.body!.getReader()
       for (;;) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other by nature
@@ -130,13 +159,18 @@ const fetchVideo = async (
         if (done) break
         alive()
         failed = 0
+        if (endAt !== undefined && got + value.byteLength > endAt) {
+          stop.abort()
+          reset()
+          throw new Error('Video exceeded its range')
+        }
         loose.push(value)
         looseBytes += value.byteLength
         got += value.byteLength
         if (looseBytes >= PART_BYTES) pack()
         tell(part(), false)
       }
-      if (total !== undefined && got < total) throw new Error('Ended early')
+      if (endAt !== undefined && got < endAt) throw new Error('Ended early')
     } finally {
       still()
     }
@@ -152,6 +186,9 @@ const fetchVideo = async (
     try {
       // oxlint-disable-next-line no-await-in-loop -- a try after the other
       await read(stop)
+      signal.throwIfAborted()
+      // A complete range can still leave more to fetch. Continue without a retry delay.
+      if (total !== undefined && got < total) continue
       return whole()
     } catch (err) {
       signal.throwIfAborted()
