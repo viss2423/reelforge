@@ -1,6 +1,14 @@
 /** Wishes that are no command: a silent reel should have a song, an edit more ideas. */
 import { describe, expect, it } from 'vitest'
-import { asksForCreative, offersSong, songAsked, wantsSong } from '../src/asks.ts'
+import {
+  asksForCreative,
+  dislikesIt,
+  offersSong,
+  songAsked,
+  wantsAnother,
+  wantsSong,
+} from '../src/asks.ts'
+import { readPlain } from '../src/plain.ts'
 
 const silent = { silent: true }
 const offered = { silent: true, offered: true }
@@ -87,6 +95,8 @@ describe('more creative', () => {
     'mix two styles',
     'use several different layouts',
     'try other ideas',
+    'give me something completely different',
+    'show me something new',
   ])('%s', (q) => expect(asksForCreative(q)).toBe(true))
   it.each([
     'use the vlog template',
@@ -97,8 +107,38 @@ describe('more creative', () => {
     'add the text be creative',
     'original',
     'make clip 2 plain',
+    'something calmer',
     '',
   ])('not: %s', (q) => expect(asksForCreative(q)).toBe(false))
+
+  it('takes "I don’t like it" for the whole reel only when nothing else is asked', () => {
+    for (const q of ['I don’t like it', 'i dont like this', 'don’t like it, try something else'])
+      expect(wantsAnother(q)).toBe(true)
+    for (const q of ['I don’t like it, make it brighter', 'I don’t like the song', 'I like it'])
+      expect(wantsAnother(q)).toBe(false)
+    expect(dislikesIt('No, I don’t like it')).toBe(true)
+    expect(dislikesIt('I don’t like it, surprise me')).toBe(false)
+  })
+
+  it('takes "louder" and "no sound" for the song of a reel of photos', () => {
+    const reel = (type: 'image' | 'video') => ({
+      seconds: 10,
+      clips: [{ words: [], seconds: 10, type }],
+      texts: [],
+      music: true,
+      captions: false,
+    })
+    expect(readPlain('louder', reel('image'))).toMatchObject({
+      steps: [{ do: 'music_volume', value: 150 }],
+      rest: [],
+    })
+    expect(readPlain('no sound', reel('image'))).toMatchObject({
+      steps: [{ do: 'music_remove' }],
+      rest: [],
+    })
+    // A video has a sound of its own: what is meant is not certain.
+    expect(readPlain('no sound', reel('video')).rest).toEqual(['no sound'])
+  })
 })
 
 describe('which song is asked for', () => {

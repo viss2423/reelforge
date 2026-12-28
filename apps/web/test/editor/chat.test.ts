@@ -289,6 +289,15 @@ describe('reel chat', () => {
     expect(p.settings.letterbox).toBeUndefined()
   })
 
+  it('"I don’t like it" right after a change takes that change back, nothing else', async () => {
+    await sendChat('brighter', { llm: false }, deps)
+    const was = main(store.getState().project)[0]!.adjustments.brightness
+    await sendChat('brighter', { llm: false }, deps)
+    await sendChat('I don’t like it', { llm: false }, deps)
+    expect(main(store.getState().project)[0]!.adjustments.brightness).toBe(was)
+    expect(last().reverts).toHaveLength(1)
+  })
+
   it('clip asks: remove the 2nd clip; bigger captions without captions resizes the title, without any text explains', async () => {
     await sendChat('remove the 2nd clip', { llm: false }, deps)
     expect(main(store.getState().project).map((c) => c.id)).toEqual(['v1'])

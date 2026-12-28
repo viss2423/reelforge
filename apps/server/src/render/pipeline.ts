@@ -43,6 +43,7 @@ import { cpuEncoder, pickEncoder, type EncoderPick } from './encoders.ts'
 import {
   FfmpegAbortError,
   FfmpegError,
+  isDiskFull,
   parseEbur128,
   parseLoudnorm,
   FfmpegStalledError,
@@ -169,7 +170,7 @@ async function runWatched(
   try {
     return await run()
   } catch (err) {
-    if (!(err instanceof FfmpegStalledError)) throw err
+    if (!(err instanceof FfmpegStalledError) || isDiskFull(err)) throw err
     ctx.log.warn({ job: ctx.job.id, stderr: err.stderr.slice(-500) }, 'FFmpeg hung; once more')
     return run()
   }
@@ -329,9 +330,9 @@ export async function renderProject(
       )
   const clock = left && clocked(job, left)
   const ctx = clock?.ctx ?? job
-  await mkdir(work, { recursive: true })
-  await mkdir(path.dirname(req.output), { recursive: true })
   try {
+    await mkdir(work, { recursive: true })
+    await mkdir(path.dirname(req.output), { recursive: true })
     ctx.progress(0, 'Preparing', left?.())
     const [assets, packs] = await Promise.all([
       collectAssets(project, {
@@ -492,7 +493,13 @@ export async function renderProject(
       try {
         return await encodeOnce(encoder)
       } catch (err) {
-        if (!hwDecode || !(err instanceof FfmpegError) || !isHwDecodeFailure(err.stderr)) throw err
+        if (
+          !hwDecode ||
+          !(err instanceof FfmpegError) ||
+          isDiskFull(err) ||
+          !isHwDecodeFailure(err.stderr)
+        )
+          throw err
         disableHwDecode(err.message, ctx.log)
         hwDecode = false
         await removeQuietly(partial)
@@ -506,7 +513,7 @@ export async function renderProject(
     try {
       duration = await encode(encoder)
     } catch (err) {
-      if (!encoder.hardware || !(err instanceof FfmpegError)) throw err
+      if (!encoder.hardware || !(err instanceof FfmpegError) || isDiskFull(err)) throw err
       // The GPU encoder failed (driver hiccup, session limit, unsupported size…): redo the
       // whole render on the CPU rather than fail the export.
       fallbackReason = err.message
@@ -545,6 +552,11 @@ export async function renderProject(
     await removeQuietly(partial)
     if (err instanceof FfmpegAbortError || ctx.signal.aborted) {
       throw ctx.signal.reason instanceof Error ? ctx.signal.reason : new FfmpegAbortError()
+    }
+    if (isDiskFull(err)) {
+      throw new Error('The computer is out of disk space. Free some space and save again.', {
+        cause: err,
+      })
     }
     throw err
   } finally {
