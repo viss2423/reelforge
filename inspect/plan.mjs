@@ -177,7 +177,7 @@ const last = [
   c('more-14', 14, 10, ['pets', 'food'], { times: 4, more: true }),
 ]
 const ROUNDS = {
-  last: [{ id: 'last', ref: 'main', shards: 7, cases: last }],
+  last: [{ id: 'last', ref: '7f10d26aec99fd9ba846a92f254983cb24cc7994', shards: 7, cases: last }],
   few: [
     { id: 'few', ref: 'work/few-views', shards: 4, cases: few },
   ],
