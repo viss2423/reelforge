@@ -82,7 +82,13 @@ describe('background music stocking', () => {
   it('gives a quick reel, of songs that fit equally well, one that opens up in the middle', async () => {
     const tmp = makeTempDir('rf-build-')
     try {
-      const svc = new MusicService({ dir: tmp.dir, ffmpeg: 'unused', sources: [] })
+      const svc = new MusicService({
+        dir: tmp.dir,
+        ffmpeg: 'unused',
+        sources: [],
+        // (Which of two equal songs comes first changes from day to day.)
+        now: () => Date.UTC(2026, 11, 27),
+      })
       const level = Array<number>(600).fill(-12)
       const opens = level.map((db, i) => (i < 20 ? -60 : i < 240 ? -22 : db))
       const songs: Record<string, number[]> = {
