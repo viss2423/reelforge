@@ -74,6 +74,7 @@ import {
 import { isAlive } from './views.ts'
 import { around, tooWide } from './around.ts'
 import { collage } from './collage.ts'
+import { mixed, type MixPart } from './mix.ts'
 import { readAt } from './film.ts'
 import { hueOf, sameMoment, type PictureRead } from './read.ts'
 
@@ -90,6 +91,8 @@ export interface Signature {
   words?: boolean
   /** The pictures go by quickly: the form runs through all of them. */
   fast?: boolean
+  /** Several looks, each in its part of the reel. */
+  mix?: readonly MixPart[]
 }
 
 export interface SignatureRun {
@@ -205,7 +208,7 @@ const headOf = (a: Asset): Rect | undefined => {
 }
 const cover = (s: Shot, rect: Rect): number => Math.max(rect.w / s.w, rect.h / s.h)
 /** Filled with the photo, `rect` can still show all of the heads in it. */
-const showsHeads = (s: Shot, rect: Rect): boolean => {
+export const showsHeads = (s: Shot, rect: Rect): boolean => {
   const k = cover(s, rect)
   return !s.head || (s.head.w * s.w * k <= rect.w && s.head.h * s.h * k <= rect.h)
 }
@@ -272,6 +275,15 @@ const fieldOf = (s: Shot): string => {
     )[0]
   if (!best || best.s < 0.08) return '#E9E4DA'
   return hsl(best.h, clamp(best.s * 1.15, 0.3, 0.78), clamp(best.l, 0.36, 0.66))
+}
+/** One ground for the whole reel: the colour of its opening, as a paper would have it. */
+export const groundOf = (st: Stage): string => {
+  const c = hueOf(fieldOf(st.shots.find((s) => !s.moving) ?? st.shots[0]!))
+  const light = st.shots.reduce((n, s) => n + (s.read?.brightness ?? 0.5), 0) / st.shots.length
+  // Yellows and greens of a middle lightness are mud: those are pale.
+  const mud = c.h > 35 && c.h < 170
+  const own = hsl(c.h, Math.min(mud ? 0.3 : 0.38, c.s * 0.7), mud ? 0.85 : clamp(c.l, 0.36, 0.52))
+  return light < 0.3 || c.s < 0.12 || !st.legible(own) ? paperOf(st) : own
 }
 /** Nearly black, with a trace of the picture's darkest colour. */
 const darkOf = (s: Shot): string => {
@@ -342,6 +354,10 @@ export class Stage {
   readonly p: Project
   readonly run: SignatureRun
   readonly words: boolean
+  /** Where several looks share a reel (mix.ts): the one shot a form may lie on now. */
+  only: Shot | undefined
+  /** One ground for all of them. */
+  ground: string | undefined
 
   constructor(p: Project, run: SignatureRun, may: boolean) {
     this.p = p
@@ -433,6 +449,7 @@ export class Stage {
 
   /** Nothing of the creator's lies over the picture then. */
   free(from: Us, to: Us): boolean {
+    if (this.only && (from < this.only.e.start || to > this.only.e.end)) return false
     const meets = (a: { start: Us; duration: Us }): boolean =>
       a.start < to && a.start + a.duration > from
     // The title is over the opening, whoever set it.
@@ -521,6 +538,11 @@ export class Stage {
       contrastRatio(color, ground) >= 3 ||
       (strokeWidth >= 4 && !!strokeColor && contrastRatio(strokeColor, ground) >= 3)
     )
+  }
+
+  /** The title is still the usual one: no form has set it. */
+  get untold(): boolean {
+    return !!this.title && !!this.#hook()
   }
 
   /** Takes the title off the project; the form sets it instead. */
@@ -947,7 +969,7 @@ const colours = (st: Stage, turns: readonly Shot[]): void => {
     const from = s.e.start
     const to = st.frame(from + long)
     if (!st.free(from, to)) return
-    const field = fieldOf(s)
+    const field = st.ground ?? fieldOf(s)
     if (s === first && !st.legible(field)) return
     const c = st.layer(s, 'Colour field', from, to)
     c.backdrop = field
@@ -1054,6 +1076,8 @@ const closer = (st: Stage, turns: readonly Shot[]): void => {
         { x: 90, y: H - 290, width: 860, cap: [34, 42], lines: 2 },
       )
   }
+  // In a reel of several looks it can come back in the middle, as it was.
+  if (st.only && st.only !== first && st.only !== last) return open(st.only, false)
   open(first, !!st.title)
   // A closer look, on the picture itself.
   const s = turns.find((x) => x !== first && x !== last)
@@ -1313,7 +1337,7 @@ const gone = (p: Pose, to: { x: number; y: number }, far: number): Pose => ({
   y: p.y + to.y * far,
 })
 /** Comes from `a` to its place on the cut, and drifts on from there. */
-const land = (c: MediaClip, s: Shot, a: Pose, to: { x: number; y: number }): void => {
+export const land = (c: MediaClip, s: Shot, a: Pose, to: { x: number; y: number }): void => {
   const there = poseAt(c, 0)
   const at = landing(s)
   setPoses(c, [
@@ -1448,7 +1472,7 @@ const clearOf = (st: Stage, title: string, look: Partial<TextStyle>, to: Us) => 
 }
 
 /** Type that stands still while the pictures go by behind it. */
-const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
+export const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
   if (!st.title) return
   // Until a cut, once it can have been read, and over by the middle of the reel.
   const end = st.shots.at(-1)!.e.end
@@ -1488,19 +1512,19 @@ const typeOver = (st: Stage, look: Partial<TextStyle>): void => {
     ...way,
   })
 }
-const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
+export const BIG: Readonly<Record<ConceptId, Partial<TextStyle>>> = {
   chapters: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
   daylight: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
   colours: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
   closer: { fontFamily: 'Bebas Neue', uppercase: true },
   match: { fontFamily: 'Bebas Neue', uppercase: true },
   collage: { fontFamily: 'Instrument Serif', letterSpacing: -3, lineHeight: 0.95 },
+  mix: { fontFamily: 'Bebas Neue', uppercase: true },
   pulse: { fontFamily: 'Anton', uppercase: true },
 }
 
 /** A video plays in its own shot only; what stays on the canvas after its shot is a photo. */
-const bands = (st: Stage): void => {
-  const { shots } = st
+export const bands = (st: Stage, shots: readonly Shot[] = st.shots): void => {
   const rects = [0, 1, 2].map((i) => ({ x: 0, y: i * 640 - 1, w: W, h: 642 }))
   /** The same with something over at both sides, for as far as they drift. */
   const wide = rects.map((r) => ({ ...r, x: -DRIFT_MOST, w: W + 2 * DRIFT_MOST }))
@@ -1586,7 +1610,12 @@ const mosaic = (n: number, area: Rect): Rect[] => {
 const MOSAIC_MOST = 16
 
 /** The newest picture large, those before it in a wall over it that grows with every cut. */
-const wall = (st: Stage): void => {
+export const wall = (
+  st: Stage,
+  on: readonly Shot[] = st.shots,
+  /** So many small ones at most: the newest. */
+  most = MOSAIC_MOST - 1,
+): void => {
   const photos = st.shots.filter((s) => !s.moving)
   if (photos.length < SHEET_MIN) return bands(st)
   const last = st.shots.at(-1)!
@@ -1595,7 +1624,7 @@ const wall = (st: Stage): void => {
   const put = (x: Shot, on: Shot, at: Rect, from = on.e.start): MediaClip =>
     windowOn(st.layer(x, RUNS.wall, from, on.e.end), x, filling(x, at), at)
   for (const [n, s] of photos.entries()) {
-    if (!n || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    if (!n || !on.includes(s) || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     if (s === last) {
       // By itself first, then all of them.
       const from = st.frame(s.e.start + Math.max(ALONE, s.clip.duration * 0.4))
@@ -1610,7 +1639,7 @@ const wall = (st: Stage): void => {
     }
     const prev = photos[n - 1]!
     const others = st.once(photos.slice(0, n), [prev]).filter((x) => x.moment !== s.moment)
-    const before = (others.length ? others : [prev]).slice(1 - MOSAIC_MOST)
+    const before = (others.length ? others : [prev]).slice(-most)
     const high = before.length < 4 ? 640 : 860
     const cells = mosaic(before.length, over({ x: 0, y: 0, w: W, h: high }))
     const at = over({ x: 0, y: high - 1, w: W, h: H - high + 2 })
@@ -1636,9 +1665,16 @@ const PLACES = [
   { x: 120, y: -400, turn: -2.5 },
 ] as const
 
-const pile = (st: Stage): void => {
-  const { shots } = st
-  const photos = shots.filter((s) => !s.moving)
+/**
+ * Over a whole reel, or over a part of one: the last of `shots` has the canvas to itself, and those
+ * of `before` lie there already.
+ */
+export const pile = (
+  st: Stage,
+  shots: readonly Shot[] = st.shots,
+  before: readonly Shot[] = [],
+): void => {
+  const photos = [...before, ...shots].filter((s) => !s.moving)
   const print = (s: Shot, on: Shot, n: number): MediaClip => {
     const ratio = clamp(s.h / s.w, 0.8, 1.3)
     const w = ratio > 1 ? 720 : 860
@@ -1660,7 +1696,8 @@ const pile = (st: Stage): void => {
     // The colour changes with the picture, but never faster than twice a second.
     if (n < 0 || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     if (!ground || s.e.start - since >= 480_000) {
-      ground = [fieldOf(s), darkOf(s), '#FAFAF8'].find((c) => st.legible(c)) ?? fieldOf(s)
+      const own = st.ground ?? fieldOf(s)
+      ground = [own, darkOf(s), '#FAFAF8'].find((c) => st.legible(c)) ?? own
       since = s.e.start
     }
     /** Since when it lies there: the first one from the start. */
@@ -1696,7 +1733,7 @@ const bandsOrPile = (st: Stage): void => {
 }
 const RUNNING = { wall, pile, bands: bandsOrPile, paper: pile } as const
 
-const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
+export const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
   chapters,
   daylight,
   colours,
@@ -1704,6 +1741,7 @@ const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => v
   match: matched,
   collage: () => undefined,
   pulse,
+  mix: () => undefined,
 }
 
 /**
@@ -1734,6 +1772,7 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
     around(st, sign.id, (sign.seed ?? 0) + (sign.take ?? 0), alone)
     return st.touched
   }
+  if (sign.mix && mixed(st, sign.mix)) return st.touched
   // Made of its own pictures, it runs through the whole reel at any pace.
   if (sign.id === 'collage') collage(st, sign.seed, sign.turns[0], sign.take)
   // Without room for it at the opening there is none later either: it would come from nowhere.

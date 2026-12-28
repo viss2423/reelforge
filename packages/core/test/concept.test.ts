@@ -6,6 +6,7 @@ import {
   Asset as AssetSchema,
   evaluate,
   hueGap,
+  ideaFits,
   likeness,
   mainTrack,
   mainTrackLayout,
@@ -190,6 +191,73 @@ describe('The idea of an edit', () => {
     hues.slice(1).forEach((h, i) => expect(hueGap(h, hues[i]!)).toBe(60))
   })
 
+  it('favours the story over one strong colour even across the red seam', () => {
+    const reel = readReel(
+      photos(
+        wedding.map((r, i) => ({
+          ...r,
+          palette: [{ hex: i % 2 ? '#ff0004' : '#ff0400', share: 1 }],
+        })),
+      ),
+    )!
+    for (let seed = 0; seed < 8; seed++) {
+      const o = { target: 15 * SEC, style: 'natural' as const, seed }
+      expect(makeConcept(reel, o)?.id).toBe('chapters')
+      expect(makeConcept(reel, { ...o, words: 'colours' })?.id).toBe('colours')
+    }
+  })
+
+  it.each([
+    [5, 15],
+    [10, 8],
+    [30, 12],
+  ])('cuts monochrome prints by tone in %i s with %i photos', (seconds, count) => {
+    const media = photos(
+      Array.from({ length: count }, (_, i) => ({
+        palette: [{ hex: '#808080', share: 1 }],
+        colour: 0,
+        brightness: 0.2 + (0.6 * ((7 * i) % count)) / (count - 1),
+      })),
+    )
+    const reel = readReel(media)!
+    const o = { target: seconds * SEC, style: 'natural' as const }
+    expect(makeConcept(reel, { ...o, recent: ['pulse', 'mix'] })?.id).toBe('colours')
+    const { layout } = run(media, { seconds, idea: 'colours' })
+    const ids = layout.map((e) => e.clip.assetId)
+    expect(ids.toSorted()).toEqual(media.map((a) => a.id).toSorted())
+    expect(ids).toEqual(
+      media.toSorted((a, b) => b.read!.brightness - a.read!.brightness).map((a) => a.id),
+    )
+    expect(Math.abs(layout.at(-1)!.end - seconds * SEC)).toBeLessThanOrEqual(1)
+  })
+
+  it('rates the same candidates for a second look before words, history and chance', () => {
+    const reel = readReel(photos(wedding))!
+    const o = { target: 10 * SEC, style: 'natural' as const }
+    const fits = ideaFits(reel, o)
+    expect(fits.chapters).toBeDefined()
+    expect(fits.collage).toBeUndefined()
+    expect(ideaFits(reel, { ...o, recent: ['chapters'], seed: 7, words: 'rhythm' })).toEqual(fits)
+    expect(Object.fromEntries(makeConcepts(reel, o).map((c) => [c.id, c.fit]))).toEqual(fits)
+  })
+
+  it('does not invent a tonal sequence from flat greys or an unread photo', () => {
+    const grey = { palette: [{ hex: '#808080', share: 1 }], colour: 0 }
+    const flat = photos(Array.from({ length: 8 }, () => grey))
+    const missing = photos(
+      Array.from({ length: 8 }, (_, i) => ({
+        ...grey,
+        brightness: i / 8,
+        seen: i !== 7,
+      })),
+    )
+    for (const media of [flat, missing]) {
+      expect(
+        ideaFits(readReel(media)!, { target: 10 * SEC, style: 'natural' }).colours,
+      ).toBeUndefined()
+    }
+  })
+
   it('cuts different pictures into different edits', () => {
     const cuts = (l: ReturnType<typeof run>['layout']) => l.map((e) => Math.round(e.end - e.start))
     const a = run(photos(wedding))
@@ -200,7 +268,8 @@ describe('The idea of an edit', () => {
 
   it('has another idea for the same pictures, not another shuffle', () => {
     const media = photos(day)
-    const { all } = run(media)
+    // (Several looks together keep the order of the idea that suits best.)
+    const all = run(media).all.filter((c) => c.id !== 'mix')
     expect(all.length).toBeGreaterThanOrEqual(2)
     expect(new Set(all.map((c) => c.id)).size).toBe(all.length)
     const orders = all.map((c) => c.shots.map((s) => `${s.assetId}:${s.weight.toFixed(1)}`).join())
@@ -660,7 +729,9 @@ describe('An idea on the timeline', () => {
     const moments = media.map((a) => ({ assetId: a.id, start: 0, end: SEC }))
     for (const c of makeConcepts(reel, o)) {
       const told = applyConcept({ moments, creative: { style: o.style, seed: 1 } }, c, reel, {})!
-      expect(told.creative!.techniques!.length).toBeGreaterThan(1)
+      // Several looks together are enough by themselves.
+      const least = c.id === 'mix' ? 0 : 2
+      expect(told.creative!.techniques!.length).toBeGreaterThanOrEqual(least)
       for (const id of told.creative!.techniques!) expect(TECHNIQUES[id]).toBeDefined()
     }
   })

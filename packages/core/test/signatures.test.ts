@@ -93,7 +93,9 @@ const layers = (p: Project): MediaClip[] =>
 const texts = (p: Project): TextClip[] =>
   p.tracks.flatMap((t) => (t.kind === 'text' ? (t.clips as TextClip[]) : []))
 
-describe.each([...CONCEPT_IDS])('The form of %s', (id) => {
+/** (A mix has no form of its own: mix.test.ts.) */
+const FORMED = CONCEPT_IDS.filter((id) => id !== 'mix')
+describe.each(FORMED)('The form of %s', (id) => {
   it('is there at the opening and the end of the first edit, without cut-outs', () => {
     const { p, assets } = make(id)
     const shots = mainTrackLayout(p)
@@ -634,7 +636,7 @@ const most = (p: Project): number => {
   )
 }
 
-describe.each([...CONCEPT_IDS])('The form of %s with videos in the reel', (id) => {
+describe.each(FORMED)('The form of %s with videos in the reel', (id) => {
   const sets = {
     'at both ends': [0, 8],
     'in the middle': [3, 4],
