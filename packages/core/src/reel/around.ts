@@ -331,10 +331,9 @@ export function around(st: Stage, id: ConceptId, seed = 0, alone = false): void 
     const closes = !!next && i === st.shots.length - 2
     const twin = closes && keyOf(next) === key
     // After a page the photo has the screen again, unless a head would be cut off.
-    const rest = pages > 0 && !last && !twin && !tooWide(a) && !isLong(a) && enlarged(a) <= CLEAR
+    const rest = pages > 0 && !last && !twin && !tooWide(a) && enlarged(a) <= CLEAR
     const want =
       wide ||
-      isLong(a) ||
       (last ? before === key : !rest && (again || twin || bare >= (alone ? 1 : 2) || isSmall(a)))
     const first = i === 0
     const may =
@@ -345,7 +344,9 @@ export function around(st: Stage, id: ConceptId, seed = 0, alone = false): void 
       // last one goes along it: not the one before that too.)
       const small: readonly Kind[] = isSmall(a) ? ['print', 'pair'] : []
       const order = isLong(a)
-        ? (['pan', 'print'] as const)
+        ? turn % 2
+          ? (['print', 'pan'] as const)
+          : (['pan', 'print'] as const)
         : wide
           ? last || (turn % 2 && !(closes && next.clip.assetId === s.clip.assetId))
             ? (['pan', 'print'] as const)
