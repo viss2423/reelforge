@@ -128,7 +128,7 @@ const plans = [
       c('hand-5-5', 5, 5, ['food'], { words: 'handmade collage' }),
     ],
   },
-  { id: 'live', ref: 'main', shards: 1, cases: [hd, more] },
+  { id: 'time', ref: 'work/hand-pages', old: 'main', shards: 1, cases: [hd, more] },
 ]
 fs.mkdirSync('cases', { recursive: true })
 for (const p of plans)
@@ -140,6 +140,7 @@ console.log(
         Array.from({ length: p.shards }, (_, i) => ({
           plan: p.id,
           ref: p.ref,
+          old: p.old ?? '',
           shard: i,
           shards: p.shards,
         })),

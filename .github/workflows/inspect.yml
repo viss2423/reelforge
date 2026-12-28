@@ -84,16 +84,27 @@ jobs:
         working-directory: app
       - run: (cd tool/inspect && node plan.mjs)
       - run: git -C app log -1 --oneline
+      - name: The same reels by two states in turns, on this one machine
+        if: matrix.job.old
+        run: |
+          for k in 1 2 3; do for ref in '${{ matrix.job.old }}' '${{ matrix.job.ref }}'; do
+            git -C app checkout -q --force "origin/$ref" && (cd app && pnpm install --frozen-lockfile > /dev/null)
+            echo "== round $k $ref $(git -C app log -1 --format=%h)"
+            node --no-warnings tool/inspect/make.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/turn" tool/inspect/cases/${{ matrix.job.plan }}.json 0 1 > turn.txt
+            mkdir -p out; sed "s|^|$k $ref |" turn.txt | cut -c1-400 | tee -a out/times.txt
+          done; done
       - name: Make the reels
+        if: ${{ !matrix.job.old }}
         run: node --no-warnings tool/inspect/make.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" tool/inspect/cases/${{ matrix.job.plan }}.json ${{ matrix.job.shard }} ${{ matrix.job.shards }}
       - name: Open them in the editor
+        if: ${{ !matrix.job.old }}
         continue-on-error: true
         timeout-minutes: 35
         run: |
           (cd app && pnpm build && pnpm --filter @reelforge/web exec playwright install --with-deps chromium) > out/build.log 2>&1 || tail -20 out/build.log
           node --no-warnings tool/inspect/preview.mjs "$PWD/app" ~/inspect/data ~/inspect/photos "$PWD/out" - "$PWD/app/apps/web/dist"
       - name: Look at them
-        if: always()
+        if: ${{ always() && !matrix.job.old }}
         run: python tool/inspect/look.py out ~/inspect/data/models/face/yunet.onnx ~/inspect/data ~/inspect/photos
       - if: always()
         run: grep -E '"level":(50|60)' out/server.log | cut -c1-600 | head -20 || true
@@ -102,6 +113,7 @@ jobs:
         with:
           name: seen-${{ matrix.job.plan }}-${{ matrix.job.shard }}
           path: |
+            out/times.txt
             out/seen.json
             out/worst.jpg
             out/reels-*.json
