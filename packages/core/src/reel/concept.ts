@@ -1362,7 +1362,6 @@ export function applyConcept(
     const alone = concept.id === 'match' && !formed && (i === 0 || i === concept.shots.length - 1)
     const direction: ShotDirection = {
       move,
-      ...(slow ? { slow } : {}),
       ...(alone ? { move: 'in', push: { base: 1, by: 0.06 } } : camera?.[i]),
       grade: gradeFor(read, reel, concept.mood, natural ? 0.6 : 1),
       ...(concept.id === 'match' && !alone && read.subject && canPin(read)

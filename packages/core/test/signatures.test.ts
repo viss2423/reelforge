@@ -537,6 +537,83 @@ describe('What a form takes from the pictures', () => {
   })
 })
 
+describe('Strips and bands of photos with somebody in them', () => {
+  /** The face of the person: `high` of the photo, about its middle. */
+  const people = (n: number, high: (i: number) => number, wide = false): Asset[] =>
+    photos(n).map((a, i) => {
+      const h = high(i)
+      const [w, y] = [wide ? h * 0.6 : h * 0.9, 0.3 + (i % 3) * 0.1]
+      const box = { x: 0.5 - w, y: Math.max(0, y - 0.55 * h), w: 2 * w, h: 2.25 * h }
+      const subject = {
+        ...box,
+        w: Math.min(box.w, 1 - box.x),
+        h: Math.min(box.h, 1 - box.y),
+        fx: 0.5,
+        fy: y,
+        source: 'face' as const,
+        faces: 1,
+        confidence: 0.9,
+      }
+      return {
+        ...a,
+        ...(wide ? { width: 4032, height: 3024 } : { width: 3024, height: 4032 }),
+        subject,
+      }
+    })
+  /** How much of the face each layer shows of the height of that face. */
+  const shown = (assets: Record<string, Asset>, c: MediaClip): number => {
+    const s = assets[c.assetId]!.subject!
+    const half = s.h / 2.25 / 2
+    const [top, bottom] = [
+      Math.max(c.crop.top, s.fy - half),
+      Math.min(1 - c.crop.bottom, s.fy + half),
+    ]
+    return Math.max(0, bottom - top) / (2 * half)
+  }
+
+  it('pulse repeats all of a face, higher than a strip or not', () => {
+    for (const high of [0.12, 0.4]) {
+      const { p, assets } = make('pulse', 9, 15, { images: people(9, () => high) })
+      const strips = layers(p).filter((c) => c.name?.endsWith('Repeat'))
+      expect(strips.length).toBeGreaterThan(5)
+      for (const c of strips) expect(shown(assets, c), `${high}`).toBeGreaterThan(0.97)
+      expect(strips.some((c) => c.start === 0)).toBe(true)
+    }
+  })
+
+  it('quick bands hold no half faces, and a face too large for them has the canvas alone', () => {
+    const images = people(15, (i) => (i % 4 === 2 ? 0.45 : 0.12))
+    const { p, assets } = make('pulse', 15, 10, { images })
+    const bands = layers(p).filter((c) => c.name?.endsWith('Band'))
+    expect(bands.length).toBeGreaterThan(20)
+    for (const c of bands) expect(shown(assets, c)).toSatisfy((v: number) => v > 0.97 || v < 0.03)
+    // Nearly all of them so near: prints, that are high enough for a face.
+    const near = make('pulse', 15, 10, { images: people(15, () => 0.45) }).p
+    expect(layers(near).some((c) => c.name?.endsWith('Band'))).toBe(false)
+    expect(layers(near).some((c) => c.name?.endsWith('Print'))).toBe(true)
+  })
+
+  it('the bands of a day move from the first frame on, over the whole width, with whole faces', () => {
+    const { p, assets } = make('daylight', 9, 15, { images: people(9, () => 0.15, true) })
+    const all = layers(p).filter((c) => c.name?.endsWith('Band of the day'))
+    const first = all.filter((c) => c.start === 0)
+    expect(first.length).toBeGreaterThan(3)
+    for (const c of all) {
+      expect(shown(assets, c)).toBeGreaterThan(0.97)
+      const { x, scale } = c.transform
+      for (let t = 0; t + 200_000 < c.duration; t += 200_000) {
+        expect(evaluate(x, t)).not.toBe(evaluate(x, t + 200_000))
+        const a = assets[c.assetId]!
+        const wide = a.width! * (1 - c.crop.left - c.crop.right)
+        const high = a.height! * (1 - c.crop.top - c.crop.bottom)
+        const half = (wide * Math.min(1080 / wide, 1920 / high) * evaluate(scale, t)) / 2
+        expect(evaluate(x, t) - half).toBeLessThan(1.5)
+        expect(evaluate(x, t) + half).toBeGreaterThan(1078.5)
+      }
+    }
+  })
+})
+
 /** Photos with videos at these places. */
 const mixed = (n: number, ...videos: number[]): Asset[] =>
   photos(n).map((a, i) =>

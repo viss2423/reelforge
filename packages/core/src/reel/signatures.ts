@@ -55,7 +55,9 @@ import { QUICK_FORM, type ConceptId } from './concept.ts'
 import {
   clamp,
   DRIFT_MOST,
+  drifted,
   driftOf,
+  key,
   landOn,
   H,
   lay,
@@ -117,6 +119,8 @@ export interface Shot {
   fx: number
   fy: number
   subject?: { x: number; y: number; w: number; h: number }
+  /** The heads of whoever is in the photo, 0..1 of it: a strip of it shows them whole. */
+  head?: Rect
   /** A video. */
   moving: boolean
   /** Shown in a way the geometry here does not cover: no form goes on it. */
@@ -186,13 +190,47 @@ const placed = (r: Rect): Pose => ({
   s: r.w / Math.min(W, (H * r.w) / r.h),
 })
 
+/** The heads in a photo: of what was found of people that is head and shoulders. */
+const headOf = (a: Asset): Rect | undefined => {
+  const b = a.subject
+  if (!b || !isAlive(a)) return undefined
+  if (b.source !== 'face') {
+    // Of one who sits or stands, the head is as high as the box is wide.
+    const upright = (0.8 * b.w * a.width!) / a.height!
+    return { x: b.x, y: b.y, w: b.w, h: Math.min(0.62 * b.h, upright) }
+  }
+  if (b.faces > 1) return { x: b.x + 0.04 * b.w, y: b.y, w: 0.92 * b.w, h: 0.8 * b.h }
+  const [w, h] = [0.62 * b.w, 0.6 * b.h]
+  return { x: b.fx - w / 2, y: Math.max(0, b.fy - 0.55 * h), w, h }
+}
+const cover = (s: Shot, rect: Rect): number => Math.max(rect.w / s.w, rect.h / s.h)
+/** Filled with the photo, `rect` can still show all of the heads in it. */
+const showsHeads = (s: Shot, rect: Rect): boolean => {
+  const k = cover(s, rect)
+  return !s.head || (s.head.w * s.w * k <= rect.w && s.head.h * s.h * k <= rect.h)
+}
+
 /** Where the picture stands when `rect` shows its point of interest, `zoom` times closer than
- * needed to fill it. `at`: where in the rect that point goes, 0..1. */
-export const filling = (s: Shot, rect: Rect, zoom = 1, at = { x: 0.5, y: 0.5 }): Pose => {
-  const k = Math.max(rect.w / s.w, rect.h / s.h) * zoom
+ * needed to fill it. `at`: where in the rect that point goes, 0..1. The heads in it are inside
+ * `clear` where they fit, and it comes no nearer than that allows. */
+export const filling = (
+  s: Shot,
+  rect: Rect,
+  zoom = 1,
+  at = { x: 0.5, y: 0.5 },
+  clear = rect,
+): Pose => {
+  const b = s.head
+  const least = cover(s, rect)
+  const most = b ? Math.min(clear.w / (b.w * s.w), clear.h / (b.h * s.h)) : Infinity
+  const k = Math.max(least, Math.min(least * zoom, most))
   const [w, h] = [s.w * k, s.h * k]
-  const x = rect.x + rect.w * at.x - (s.fx - 0.5) * w
-  const y = rect.y + rect.h * at.y - (s.fy - 0.5) * h
+  let x = rect.x + rect.w * at.x - (s.fx - 0.5) * w
+  let y = rect.y + rect.h * at.y - (s.fy - 0.5) * h
+  if (b && b.w * w <= clear.w)
+    x = clamp(x, clear.x - (b.x - 0.5) * w, clear.x + clear.w - (b.x + b.w - 0.5) * w)
+  if (b && b.h * h <= clear.h)
+    y = clamp(y, clear.y - (b.y - 0.5) * h, clear.y + clear.h - (b.y + b.h - 0.5) * h)
   return {
     s: k,
     x: clamp(x, rect.x + rect.w - w / 2, rect.x + w / 2),
@@ -323,6 +361,7 @@ export class Stage {
       if ((c.type !== 'image' && c.type !== 'video') || !a?.width || !a.height) return []
       const size = coverSize(a.width, a.height)
       const moving = c.type === 'video'
+      const head = moving ? undefined : headOf(a)
       // Of a video what counts is the part that is shown, not its poster.
       const read = moving ? readAt(a, c.in, c.in + Math.round(c.duration * c.speed)) : a.read
       const subject = read?.subject ?? (moving ? undefined : a.subject)
@@ -340,6 +379,7 @@ export class Stage {
           fx: focus?.fx ?? (subject ? subject.x + subject.w / 2 : 0.5),
           fy: high ?? focus?.fy ?? (subject ? subject.y + subject.h / 2 : 0.45),
           ...(subject ? { subject } : {}),
+          ...(head ? { head } : {}),
           ...(view ? { view } : {}),
           moving,
           fixed: moving && !isPlainVideo(c),
@@ -772,7 +812,8 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
   const [first, last] = [shots[0]!, shots.at(-1)!]
   /** The day as it is told over this shot. */
   const dayFor = (on: Shot): Shot[] => {
-    const all = st.with(on)
+    // (Somebody whose face is higher than a band is not cut to one.)
+    const all = st.with(on).filter((s) => showsHeads(s, { ...FULL, h: H / 5 }))
     return pick(
       all,
       5,
@@ -791,11 +832,23 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
   }
   const onSky = (s: Shot): Partial<TextStyle> =>
     (s.read?.brightness ?? 0) > 0.55 ? { ...serif, color: INK, shadowColor: '#00000000' } : serif
-  const band = (s: Shot, i: number, high: number, from: Us, to: Us): { c: MediaClip; at: Rect } => {
-    const at = { x: 0, y: Math.floor(i * high) - 1, w: W, h: Math.ceil(high) + 2 }
+  /** One band of the sky, which drifts along it from the first frame on. */
+  const band = (s: Shot, i: number, high: number, from: Us, to: Us) => {
+    const far = Math.ceil(drifted(to - from))
+    // Whoever is at the side comes further in.
+    const way = (s.head ? s.head.x + s.head.w / 2 < 0.5 : i % 2) ? 1 : -1
+    const row = { x: 0, y: Math.floor(i * high) - 1, w: W, h: Math.ceil(high) + 2 }
+    const at = { ...row, x: way > 0 ? -far : 0, w: W + far }
     const sky = s.read?.horizon
     const look = { ...s, fy: sky !== undefined ? clamp(sky - 0.04, 0.1, 0.9) : s.fy }
-    return { c: windowOn(st.layer(s, 'Band of the day', from, to), s, filling(look, at), at), at }
+    const pose = filling(look, at, 1, undefined, { ...row, w: W - far })
+    const c = windowOn(st.layer(s, 'Band of the day', from, to), s, pose, at)
+    return { c, at, way }
+  }
+  /** The band goes from `a` to `b` in its time, and drifts on all the while. */
+  const travel = (c: MediaClip, way: number, a: Pose, b: Pose, from: Us, to: Us, how: Easing) => {
+    move(c, a, b, from, to, how)
+    c.transform.x.keyframes = driftOf(0, c.duration).map((w) => key(w.t, a.x + way * w.far))
   }
   /** Where a band goes when it leaves: the morning up, the rest of the day down. */
   const away = (at: Rect, i: number): Pose => ({
@@ -810,10 +863,10 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
     const to = st.frame(from + long)
     const go = Math.max(long * 0.5, st.title ? st.reading : 0)
     const layers = day.map((s, i) => {
-      const { c, at } = band(s, i, high, from, to)
+      const { c, at, way } = band(s, i, high, from, to)
       // Night goes first.
       const start = go + ((day.length - 1 - i) / day.length) * (long - go) * 0.45
-      move(c, placed(at), away(at, i), st.frame(start), to - from, 'easeInOut')
+      travel(c, way, placed(at), away(at, i), st.frame(start), to - from, 'easeInOut')
       return c
     })
     st.lay(layers, first)
@@ -872,9 +925,10 @@ const daylight = (st: Stage, turns: readonly Shot[]): void => {
     if (!st.free(from, to)) return
     st.lay(
       day.map((s, i) => {
-        const { c, at } = band(s, i, high, from, to)
-        const start = (i / day.length) * room * 0.35
-        move(c, away(at, i), placed(at), st.frame(start), st.frame(start + room * 0.45), 'easeOut')
+        const { c, at, way } = band(s, i, high, from, to)
+        const start = st.frame((i / day.length) * room * 0.35)
+        const there = st.frame(start + room * 0.45)
+        travel(c, way, away(at, i), placed(at), start, there, 'easeOut')
         return c
       }),
       last,
@@ -1136,6 +1190,17 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
     const at = three[i]!
     return windowOn(st.layer(s, name, from, to), s, filling(s, at, zoom), at)
   }
+  /** Of a face that is higher than a strip: all of the shot four times, those below go first. */
+  const tiles = (s: Shot, cuts: readonly Us[]): MediaClip[] =>
+    [3, 3, 1, 2].map((end, i) => {
+      const at = { x: (i % 2) * 540 - 1, y: Math.floor(i / 2) * 960 - 1, w: 542, h: 962 }
+      const c = st.layer(s, 'Repeat', cuts[0]!, cuts[end]!)
+      windowOn(c, s, st.pose(s, cuts[3]!), FULL)
+      setPoses(c, [{ t: 0, pose: placed(at) }])
+      return c
+    })
+  const repeat = (s: Shot, cuts: readonly Us[], pieces: () => MediaClip[]): void =>
+    st.lay(showsHeads(s, three[0]!) ? pieces() : tiles(s, cuts), s)
   /**
    * A video runs in the middle, between two photos that go one after the other: three times over
    * it would have to be played three times at once.
@@ -1145,6 +1210,7 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
     const cuts = [from, ...st.steps(from, long, 2)]
     const near = st
       .with()
+      .filter((x) => showsHeads(x, three[0]!))
       .toSorted((a, b) => Math.abs(a.e.index - s.e.index) - Math.abs(b.e.index - s.e.index))
       .slice(0, 2)
     if (near.length < 2 || !st.free(from, cuts[2]!)) return false
@@ -1164,9 +1230,8 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
     const cuts = [from, ...st.steps(from, long, 3)]
     const to = cuts.at(-1)!
     if (st.free(from, to) && to <= st.clear(first).to - ALONE * 0.8) {
-      st.lay(
+      repeat(first, cuts, () =>
         three.map((_, i) => strip(first, 'Repeat', i, from, cuts[i + 1]!, 1)),
-        first,
       )
       st.takeTitle()
       const type = {
@@ -1231,9 +1296,8 @@ const pulse = (st: Stage, turns: readonly Shot[]): void => {
     const cuts = [from, ...st.steps(from, close, 3)]
     const to = cuts.at(-1)!
     if (st.free(from, to) && to <= st.clear(last).to - ALONE * 0.8)
-      st.lay(
+      repeat(last, cuts, () =>
         [2.6, 1.7, 1].map((zoom, i) => strip(last, 'Repeat', i, from, cuts[3 - i]!, zoom)),
-        last,
       )
   }
 }
@@ -1440,8 +1504,12 @@ const bands = (st: Stage): void => {
   const rects = [0, 1, 2].map((i) => ({ x: 0, y: i * 640 - 1, w: W, h: 642 }))
   /** The same with something over at both sides, for as far as they drift. */
   const wide = rects.map((r) => ({ ...r, x: -DRIFT_MOST, w: W + 2 * DRIFT_MOST }))
-  const photo = shots.find((s) => !s.moving)
+  const able = shots.filter((s) => !s.moving && showsHeads(s, rects[0]!))
+  // They begin on the opening picture; when its face has no room in them, on the closing one.
+  const photo = able[0] === shots.find((s) => !s.moving) ? able[0] : able.at(-1)
   if (!photo) return
+  /** Where a head stays on the canvas however far its band has drifted. */
+  const inner = rects.map((r) => ({ ...r, x: DRIFT_MOST, w: W - 2 * DRIFT_MOST }))
   /** The picture in each band; the opening one is still whole. */
   const held: Array<{ s: Shot; whole: boolean; since: Us; to: number }> = rects.map(() => ({
     s: photo,
@@ -1449,15 +1517,27 @@ const bands = (st: Stage): void => {
     since: 0,
     to: 0,
   }))
+  /** The bands that its face goes through. */
+  const facing = [0, 1, 2].filter((i) => {
+    const [pose, b] = [st.pose(photo, photo.e.end), photo.head]
+    const top = b ? pose.y + (b.y - 0.5) * photo.h * pose.s : H
+    return !!b && top < (i + 1) * 640 && top + b.h * photo.h * pose.s > i * 640
+  })
   const piece = (h: (typeof held)[number], on: Shot, i: number): MediaClip => {
     const at = h.to ? wide[i]! : rects[i]!
-    const pose = h.whole ? st.pose(h.s, h.s.e.end) : filling(h.s, at)
+    const pose = h.whole
+      ? st.pose(h.s, h.s.e.end)
+      : filling(h.s, at, 1, undefined, h.to ? inner[i]! : at)
     return windowOn(st.layer(h.s, RUNS.band, on.e.start, on.e.end), h.s, pose, at)
   }
   let k = 0
   for (const s of shots.slice(1, -1)) {
     if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
+    // Somebody whose face is higher than a band has the canvas alone.
+    if (!s.moving && !showsHeads(s, rects[0]!)) continue
     const turn = [1, 0, 2][k % 3]!
+    // The face of the opening picture is in the bands that are left of it as a whole, or anew.
+    if (facing.includes(turn)) for (const i of facing) held[i]!.whole = false
     // Through the band whose turn it is a video is seen itself.
     const layers = held.flatMap((h, i) => {
       if (s.moving && i === turn) return []
@@ -1608,7 +1688,13 @@ const pile = (st: Stage): void => {
   }
 }
 
-const RUNNING = { wall, pile, bands, paper: pile } as const
+/** Bands go through faces that fill the picture: a reel of those gets the prints. */
+const bandsOrPile = (st: Stage): void => {
+  const photos = st.shots.filter((s) => !s.moving)
+  const able = photos.filter((s) => showsHeads(s, { ...FULL, h: 640 }))
+  return (able.length * 2 < photos.length ? pile : bands)(st)
+}
+const RUNNING = { wall, pile, bands: bandsOrPile, paper: pile } as const
 
 const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
   chapters,
