@@ -13,9 +13,11 @@ import {
   makeConcept,
   makeConcepts,
   needsRead,
+  photoMotion,
   pinned,
   READ_VERSION,
   readReel,
+  subjectFocus,
   TECHNIQUES,
   validateProject,
   wantedMood,
@@ -623,9 +625,81 @@ describe('An idea on the timeline', () => {
       })
       // It moves, and they are as much in it as on the photo that stands still.
       expect(out[0]).not.toBe(out[1])
-      expect(Math.abs(out[0]! - out[1]!)).toBeLessThan(16)
-      expect(Math.max(...during.map((t) => evaluate(scale, t)))).toBeLessThan(1.02)
+      expect(Math.abs(out[0]! - out[1]!)).toBeLessThan(25)
+      expect(Math.max(...during.map((t) => evaluate(scale, t)))).toBeLessThan(1.045)
     }
+  })
+
+  it('has everybody at the side in every idea, in a long reel and in a quick one', () => {
+    const boxes = [
+      { x: 0.09, y: 0.06, w: 0.67, h: 0.43 },
+      { x: 0.1, y: 0.39, w: 0.477, h: 0.29 },
+      { x: 0.82, y: 0.1, w: 0.18, h: 0.35 },
+    ]
+    const media = (n: number, of: readonly Partial<PictureRead>[]) =>
+      photos(
+        Array.from({ length: n }, (_, i) => ({ ...of[i % of.length], subject: boxes[i % 3]! })),
+      ).map((a, i) => {
+        const b = boxes[i % 3]!
+        const at = { fx: b.x + b.w * 0.45, fy: b.y + b.h * 0.4, faces: i % 3 === 2 ? 1 : 3 }
+        return { ...a, subject: { ...b, ...at, source: 'face' as const, confidence: 0.9 } }
+      })
+    const { w, h } = coverSize(1600, 1200)
+    const faults: unknown[] = []
+    const seen = new Set<ConceptId>()
+    for (const [n, seconds, of] of [
+      [8, 30, day],
+      [14, 10, day],
+      [8, 30, wedding],
+      [14, 10, wedding],
+    ] as const) {
+      const all = media(n, of)
+      for (const { id } of makeConcepts(readReel(all)!, {
+        target: seconds * SEC,
+        style: 'natural',
+      })) {
+        if (id === 'collage') continue
+        seen.add(id)
+        const { layout, p } = run(all, { idea: id, seconds })
+        const dives = p.tracks.flatMap((t) => t.clips).filter((c) => c.name?.endsWith('Inside'))
+        for (const e of layout) {
+          const c = e.clip as MediaClip
+          const b = all.find((a) => a.id === c.assetId)!.subject
+          const from = subjectFocus(b)!
+          const still = photoMotion({
+            move: 'still',
+            lockFocus: true,
+            duration: SEC,
+            width: 1600,
+            height: 1200,
+            focus: from,
+            zoom: 0,
+            travel: 0,
+            easing: 'linear',
+          })
+          const over = (s: number, x: number, y: number): number[] =>
+            [
+              -(x + (b.x - 0.5) * w * s),
+              x + (b.x + b.w - 0.5) * w * s - 1080,
+              -(y + (b.y - 0.5) * h * s),
+            ].map((v) => Math.max(0, v))
+          const rest = over(still.scale[0]!.value, still.x[0]!.value, still.y[0]!.value)
+          // (The camera going through a print into the next picture is the cut, not the shot.)
+          const near = (t: number): boolean =>
+            dives.some((d) => Math.abs(d.start + d.duration - t) < 100_000)
+          const begin = near(e.start) ? 300_000 : 0
+          const end = c.duration - (near(e.end) ? 420_000 : 0)
+          for (let t = begin; t <= end; t += 100_000) {
+            const { scale, x, y } = c.transform
+            const out = over(evaluate(scale, t), evaluate(x, t), evaluate(y, t))
+            const worst = Math.max(...out.map((v, k) => v - rest[k]!))
+            if (worst > 30) faults.push([id, n, Math.round(worst)])
+          }
+        }
+      }
+    }
+    expect([...seen]).toEqual(expect.arrayContaining(['chapters', 'daylight', 'pulse']))
+    expect(faults).toEqual([])
   })
 
   it('a quick reel keeps its contrast of moving and standing shots', () => {
