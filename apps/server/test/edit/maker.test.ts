@@ -916,6 +916,52 @@ it('is not ready while something it plays is still being made', async () => {
   await until(p.id, 'ready')
 })
 
+it('a stalled photo is not silently left out of the saved edit', async () => {
+  const done: ReelStatus[] = []
+  await host({ maker: { waits: { all: 40, cutOuts: 40 } }, listen: (s) => done.push(s) })
+  const p = newReel()
+  const clips = seenPhotos().map((assetId) => ({ assetId }))
+  const photo = h.store.getAsset('b')!
+  h.store.putAsset({ ...photo, width: 0, thumbnails: 'pending' })
+  await make(p.id, clips)
+  await vi.waitFor(() => expect(done).toHaveLength(1), 10_000)
+  expect(done[0]?.state).toBe('failed')
+  expect(h.reels!.outcome(p.id)).toBeUndefined()
+  h.store.putAsset(photo)
+  await post(`/api/projects/${p.id}/make/again`)
+  await until(p.id, 'ready')
+  const photos = names(p.id)
+  expect(photos).toHaveLength(3)
+  expect(photos).toEqual(expect.arrayContaining(['a.jpg', 'b.jpg', 'c.jpg']))
+})
+
+it('a stalled preview times out without announcing ready and retry preserves the edit', async () => {
+  const done: ReelStatus[] = []
+  const gate = new Promise<void>((resolve) => (release = resolve))
+  await host({
+    maker: { waits: { all: 40 } },
+    listen: (s) => done.push(s),
+    definitions: [
+      { kind: 'proxy', resource: 'gpu-proxy', defaultPriority: 0, handler: () => gate },
+    ],
+  })
+  const p = newReel()
+  const clips = seenPhotos().map((assetId) => ({ assetId }))
+  h.queue.enqueue('proxy', { assetId: 'a' }, { assetId: 'a' })
+  await make(p.id, clips)
+  await vi.waitFor(() => expect(done).toHaveLength(1), 10_000)
+  expect(done[0]).toMatchObject({ state: 'failed', error: expect.stringContaining('saved') })
+  const saved = h.store.getProject(p.id)!
+  expect(reelLength(saved)).toBe(5_000_000)
+  expect(songs).toHaveLength(1)
+  release!()
+  await post(`/api/projects/${p.id}/make/again`)
+  await until(p.id, 'ready')
+  expect(h.store.getProject(p.id)).toEqual(saved)
+  expect(songs).toHaveLength(1)
+  expect(done.map((s) => s.state)).toEqual(['failed', 'ready'])
+})
+
 it('goes on after a restart, once, and does not edit twice', async () => {
   const { paths, cleanup } = await tempData()
   cleanups.push(cleanup)

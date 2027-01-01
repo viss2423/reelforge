@@ -76,7 +76,7 @@ import { isAlive } from './views.ts'
 import { around, tooWide } from './around.ts'
 import { collage } from './collage.ts'
 import { readAt } from './film.ts'
-import { hueOf, sameMoment, type PictureRead } from './read.ts'
+import { hueOf, sameMoment, sameScene, type PictureRead } from './read.ts'
 
 /** What an edit wants from its idea's form. */
 export interface Signature {
@@ -1601,10 +1601,10 @@ const mosaic = (n: number, area: Rect): Rect[] => {
 const MOSAIC_MOST = 16
 
 /** The newest picture large, those before it in a wall over it that grows with every cut. */
-const wall = (st: Stage): void => {
-  const photos = st.shots.filter(reusable)
-  if (photos.length < SHEET_MIN) return bands(st)
-  const last = st.shots.at(-1)!
+const wall = (st: Stage, shots: readonly Shot[] = st.shots, finale = true): void => {
+  const photos = shots.filter(reusable)
+  if (photos.length < SHEET_MIN) return bands(st, shots)
+  const last = shots.at(-1)!
   /** With something over at both sides, for as far as it drifts. */
   const over = (r: Rect): Rect => ({ ...r, x: r.x - DRIFT_MOST, w: r.w + 2 * DRIFT_MOST })
   const put = (x: Shot, on: Shot, at: Rect, from = on.e.start): MediaClip =>
@@ -1613,6 +1613,7 @@ const wall = (st: Stage): void => {
     if (!n || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     if (s === last) {
       // By itself first, then all of them.
+      if (!finale) continue
       const from = st.frame(s.e.start + Math.max(ALONE, s.clip.duration * 0.4))
       if (s.e.end - from < SEEN) continue
       const all = st.once(photos, [s]).slice(-MOSAIC_MOST)
@@ -1827,6 +1828,56 @@ function pairLayouts(st: Stage, form: (typeof QUICK_FORM)[ConceptId]): boolean {
   return true
 }
 
+// Keep a visual phrase intact, then change at a musical or scene boundary.
+// Each phrase owns its pictures so a previous stack cannot follow it around.
+function sequence(st: Stage, opening: (typeof QUICK_FORM)[ConceptId]): boolean {
+  const { shots, run } = st
+  if (shots.length < 20 || shots.some((s) => !reusable(s) || s.e.overlap || s.view)) return false
+  let previous: 'bands' | 'pile' | 'wall' | undefined
+  for (let from = 0; from < shots.length;) {
+    let end = shots.length
+    if (end - from >= 11) {
+      let best = -Infinity
+      for (let i = from + 5; i <= Math.min(from + 9, shots.length - 5); i++) {
+        const left = shots[i - 1]!,
+          right = shots[i]!
+        const scene = left.read && right.read && !sameScene(left.read, right.read)
+        const beat = run.beats.some((t) => Math.abs(t - right.e.start) < 45_000)
+        const shape = left.w > left.h !== right.w > right.h
+        const score =
+          (scene ? 2 : 0) + (beat ? 1 : 0) + (shape ? 1 : 0) - 0.35 * Math.abs(i - from - 7)
+        if (score > best) {
+          best = score
+          end = i
+        }
+      }
+    }
+    const part = shots.slice(from, end)
+    const wide = part.filter((s) => s.w > s.h).length / part.length
+    const people = part.filter((s) => s.head).length / part.length
+    const safe = part.every((s) => showsHeads(s, { ...FULL, h: 640 }))
+    const scores = {
+      bands: safe ? 1.6 * wide : -Infinity,
+      pile: 1 - wide + people,
+      wall: people ? -Infinity : 0.75,
+    }
+    const preferred = opening === 'paper' ? 'pile' : opening
+    if (!from) scores[preferred] += 2
+    if (previous) scores[previous] = -Infinity
+    const style = (['bands', 'pile', 'wall'] as const).toSorted((a, b) => scores[b] - scores[a])[0]!
+    // A portrait with a large face is better alone than divided by a seam.
+    if (scores[style] === -Infinity) previous = undefined
+    else {
+      if (style === 'wall') wall(st, part, end === shots.length)
+      else if (style === 'pile') pile(st, part)
+      else bands(st, part)
+      previous = style
+    }
+    from = end
+  }
+  return true
+}
+
 const RUNNING = { wall, pile, bands: bandsOrPile, paper: pile } as const
 
 const FORMS: Readonly<Record<ConceptId, (st: Stage, turns: readonly Shot[]) => void>> = {
@@ -1880,7 +1931,7 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
     // The title first: it must not be in the way of what it will stand over.
     st.takeTitle()
     const form = QUICK_FORM[sign.id]
-    if (!sign.fast || !pairLayouts(st, form)) RUNNING[form](st)
+    if (!sign.fast || (!sequence(st, form) && !pairLayouts(st, form))) RUNNING[form](st)
     typeOver(st, BIG[sign.id])
   }
   return st.touched

@@ -99,6 +99,7 @@ import {
   withReference,
   rankBrief,
   withConcepts,
+  trendForPhotos,
   selectedPreset,
   shapeVariant,
   type CreativeChoices,
@@ -545,7 +546,7 @@ export const planAutoEdit = async (
   let papersHere = false
   const paperController = new AbortController()
   const papersP: Promise<void> = (
-    deps.papers && photos.length >= 3 && !o.templateRef && !o.reference
+    deps.papers && photos.length >= 3 && !o.templateRef && !o.reference && !o.recipe
       ? deps.papers(photos, AbortSignal.any([ctx.signal, paperController.signal])).then(
           (made) => {
             for (const a of made) if (!assets[a.id]) assets[a.id] = a
@@ -901,7 +902,8 @@ export const planAutoEdit = async (
   const few = !videoAssets.length && media.length < REEL_MIN
   const looked =
     (few || media.length >= 3) && media.every((a) => ctx.store.getState().assets[a.id]?.read?.seen)
-  const seen = (reel || looked) && visualOnly && !o.templateRef && !o.reference && !o.trendHook
+  const seen =
+    (reel || looked) && visualOnly && !o.templateRef && !o.reference && !o.trendHook && !o.recipe
   // Such an edit has a title made from the pictures (or none): the copywriter knows less.
   const pictured = seen && !o.topic?.trim() && !choices.preserveOrder
   const writeCopy = async (): Promise<Copy | undefined> => {
@@ -1018,6 +1020,7 @@ export const planAutoEdit = async (
       if (
         !o.reference &&
         !o.templateRef &&
+        !o.recipe &&
         preset &&
         (views ? !mode || mode === 'recap' : !choices.shots && !mode) &&
         !o.trendHook &&
@@ -1085,7 +1088,22 @@ export const planAutoEdit = async (
     }
     // Paper is worth waiting for only where it would be the best idea with all of it there.
     const cuts = photos.filter((id) => canCutOut(assets[id]?.subject)).length
-    const byHand = asked || pick({ torn: photos.length, cut: cuts }).ideaId === 'collage'
+    const automaticRecipe =
+      trends?.recipes?.length &&
+      !asked &&
+      !namedIdea(words) &&
+      !choices.preserveOrder &&
+      complete[0]!.moments.length === media.length &&
+      !clips.some(isShaped)
+        ? trendForPhotos(
+            trends.recipes,
+            media.map((a) => assets[a.id]!),
+            o,
+            [...ideasOf(p), ...others],
+          )
+        : undefined
+    const byHand =
+      !automaticRecipe && (asked || pick({ torn: photos.length, cut: cuts }).ideaId === 'collage')
     if (byHand) {
       if (!papersHere) ctx.report(0.9, PAPER_LABEL)
       const budget = o.paperMs ?? (asked || o.patient ? PAPER_WAIT_MS : PAPER_BUDGET_MS)
@@ -1108,7 +1126,8 @@ export const planAutoEdit = async (
     )
       notes.push(UNCUT)
     // (One or two photos do not say what a whole reel would be about.)
-    if (pictured && choices.concepts && !few) {
+    if (automaticRecipe) choices = withRecipe(choices, automaticRecipe, media.length)
+    if (pictured && choices.concepts && !few && !automaticRecipe) {
       choices.titles = titleLook(style)
       // The words are English: nobody who writes in another language gets them.
       choices.english = /^(auto|en)$/.test(o.language)

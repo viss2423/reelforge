@@ -4,7 +4,7 @@
  * against these small interfaces: tests inject fakes, and when the host does not offer an
  * endpoint (older host, feature off) the HTTP implementations degrade to "nothing found".
  */
-import type { Asset, Us } from '@reelforge/core'
+import { readRecipes, type TrendRecipe, type Asset, type Us } from '@reelforge/core'
 
 export interface MusicTrack {
   id: string
@@ -124,6 +124,7 @@ export interface TrendingSound {
 }
 
 export interface Trends {
+  recipes?: TrendRecipe[]
   topics: { name: string; vibe?: string }[]
   templates: TrendTemplate[]
   sounds: TrendingSound[]
@@ -274,7 +275,14 @@ export const parseTrends = (data: unknown): Trends | undefined => {
       hashtags: tags(item.hashtags),
     })
   }
-  return { topics, templates, sounds, ...(ideas.length ? { ideas } : {}) }
+  const recipes = readRecipes(data.recipes)
+  return {
+    topics,
+    templates,
+    sounds,
+    ...(recipes.length ? { recipes } : {}),
+    ...(ideas.length ? { ideas } : {}),
+  }
 }
 
 /** 404/501 → the host does not offer the feature. */

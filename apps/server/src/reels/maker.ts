@@ -228,6 +228,8 @@ const base = (outcome: ReelOutcome, now: Project): Project => ({
   revision: now.revision,
 })
 
+const unplaced = (slot: Slot): boolean => !!slot.assetId && !slot.clipId && !slot.out
+
 const isFinal = (j: Job): boolean =>
   j.status === 'done' || j.status === 'failed' || j.status === 'cancelled'
 
@@ -638,7 +640,7 @@ export class ReelMaker {
 
   #place(run: Run): void {
     const { store, bus, log } = this.#d
-    const open = run.slots.filter((s) => s.assetId && !s.clipId && !s.out)
+    const open = run.slots.filter(unplaced)
     if (!open.length) return
     const now = store.getProject(run.projectId)
     if (!now) return
@@ -1126,17 +1128,17 @@ export class ReelMaker {
         signal.removeEventListener('abort', aborted)
         fn()
       }
-      const look = () => {
+      const look = (deadline = false) => {
         const run = this.#get(id)
-        const placing = run?.slots.some((s) => s.assetId && !s.clipId && !s.out)
-        if (!run || (!placing && !this.#jobsOf(run, kinds).length)) end(() => resolve(true))
+        const quiet = !run || (!run.slots.some(unplaced) && !this.#jobsOf(run, kinds).length)
+        if (quiet || deadline) end(() => resolve(quiet))
       }
       const aborted = () => end(() => reject(signal.reason as Error))
       const off = this.#d.bus.subscribe((e) => {
         if (e.type === 'job' && isFinal(e.job) && kinds.has(e.job.kind)) queueMicrotask(look)
       })
       const poll = setInterval(look, 2000)
-      const timer = setTimeout(() => end(() => resolve(false)), ms)
+      const timer = setTimeout(() => look(true), ms)
       if (signal.aborted) return aborted()
       signal.addEventListener('abort', aborted, { once: true })
       look()
@@ -1175,7 +1177,9 @@ export class ReelMaker {
     const cap = this.#d.waits?.all ?? ALL_WAIT_MS
     if (!mine().edited) {
       enter('look', 'Looking at your clips')
-      await this.#quiet(id, LOOKS, signal, cap)
+      // Slow analysis can fall back, but editing now would permanently omit an incoming clip.
+      if (!(await this.#quiet(id, LOOKS, signal, cap)) && mine().slots.some(unplaced))
+        throw new Error('Some clips are still being read. Try again once they are ready.')
       await this.#cutOuts(ctx, mine())
       await this.#cuts(mine(), signal, cap)
       const run = mine()
@@ -1218,8 +1222,9 @@ export class ReelMaker {
     }
     enter('finish', 'Finishing')
     this.#say(mine())
+    // The saved edit survives a failed job. Retry resumes here without redoing the edit.
     if (!(await this.#quiet(id, NEEDS, signal, cap)))
-      ctx.log.warn({ projectId: id }, 'reel called ready with work left')
+      throw new Error('Your edit is saved. Some media is still being prepared. Try again later.')
     const run = mine()
     delete run.jobId
     for (const s of run.slots) delete s.late

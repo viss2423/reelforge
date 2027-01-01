@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { ServerEvent } from '@reelforge/core'
+import type { ReelStatus, ServerEvent } from '@reelforge/core'
 import type { SqliteStore } from '../db/store.ts'
 import type { AppLogger } from '../logger.ts'
 import { createPushKeys, encrypt, Vapid, type PushKeys, type PushTarget } from './webpush.ts'
@@ -34,6 +34,8 @@ interface Due {
   id: string
   deviceId: string
   projectId: string
+  /** Absent for exports and messages queued by earlier versions. */
+  run?: string
   kind: PushKind
   at: number
 }
@@ -75,6 +77,7 @@ export interface PushOptions {
   /** Folder of the key pair. */
   dir: string
   store: Pick<SqliteStore, 'getSetting' | 'setSetting' | 'getProject'>
+  reelStatus: (projectId: string) => Pick<ReelStatus, 'run' | 'state'> | undefined
   log: AppLogger
   /** `sub` of the signature: an address or a page, which Apple insists on. */
   contact?: string
@@ -158,10 +161,12 @@ export class PushService {
   /** Tells every device that is not looking at the reel. */
   async notify(kind: PushKind, projectId: string): Promise<void> {
     if (!this.#o.store.getProject(projectId)) return
+    const reel = kind.startsWith('reel-') ? this.#o.reelStatus(projectId) : undefined
     const due = Object.keys(this.#all()).map((deviceId): Due => ({
       id: randomUUID(),
       deviceId,
       projectId,
+      ...(reel && { run: reel.run }),
       kind,
       at: Date.now(),
     }))
@@ -189,13 +194,13 @@ export class PushService {
     this.#o.store.setSetting(DUE, due)
   }
 
-  async #tell(due: Due): Promise<void> {
+  async #tell(due: Due, tried = 0): Promise<void> {
     const seen = await this.watching(due.deviceId, due.projectId).catch(() => false)
     if (this.#stop.signal.aborted) return
     if (seen) {
       this.#settle(due)
       this.#note(due.kind, 'held back: the reel is open on that device', due.projectId)
-    } else await this.#send(due.deviceId, due.kind, due)
+    } else await this.#send(due.deviceId, due.kind, due, tried)
   }
 
   /** What became of it, for the log: no name, no address, no device. */
@@ -216,6 +221,19 @@ export class PushService {
     const to = this.#all()[deviceId]
     if (this.#stop.signal.aborted) return false
     if (due && !this.#due().some((d) => d.id === due.id)) return false
+    // Another edit can begin while the device answers or while the host is offline.
+    if (due && kind.startsWith('reel-')) {
+      const reel = this.#o.reelStatus(due.projectId)
+      if (
+        !reel ||
+        (due.run !== undefined && reel.run !== due.run) ||
+        kind !== `reel-${reel.state}`
+      ) {
+        this.#settle(due)
+        this.#note(kind, 'held back: the reel has changed', due.projectId)
+        return false
+      }
+    }
     const name = due && this.#o.store.getProject(due.projectId)?.name
     if (!to || (due && name === undefined)) {
       this.#settle(due)
@@ -272,7 +290,8 @@ export class PushService {
     if ((status === 0 || status === 429 || status >= 500) && wait !== undefined) {
       const timer = setTimeout(() => {
         this.#timers.delete(timer)
-        void this.#send(deviceId, kind, due, tried + 1)
+        if (due) void this.#tell(due, tried + 1)
+        else void this.#send(deviceId, kind, undefined, tried + 1)
       }, wait)
       timer.unref()
       this.#timers.add(timer)

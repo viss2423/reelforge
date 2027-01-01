@@ -1,6 +1,7 @@
 /** Cutting a reel to a trend: nothing of the person's goes missing, whatever the trend. */
 import {
   insertTextClip,
+  READ_VERSION,
   mainTrackLayout,
   RECIPE_REF,
   sec,
@@ -8,6 +9,7 @@ import {
   type Project,
 } from '@reelforge/core'
 import { afterEach, describe, expect, it } from 'vitest'
+import { parseTrends } from '@/editor/panels/ai/autoedit/ports.ts'
 import { autoEdit } from '@/editor/panels/ai/autoedit/flow.ts'
 import { autoEditSessions, remixAutoEdit } from '@/editor/panels/ai/autoedit/session.ts'
 import type { FlowContext } from '@/editor/panels/ai/flows.ts'
@@ -52,7 +54,7 @@ const SOFT = recipe('soft', [
   { part: 'close', share: 0.2, beats: [6], techniques: ['slow-fade'] },
 ])
 
-const setup = async (opts: { recipe?: TrendRecipe } = {}) => {
+const setup = async (opts: { recipe?: TrendRecipe } = {}, feed?: TrendRecipe[], recent = false) => {
   const store = createEditorStore()
   store.getState().load(
     makeProject({
@@ -72,7 +74,35 @@ const setup = async (opts: { recipe?: TrendRecipe } = {}) => {
         { id: 'audio', kind: 'audio', clips: [] },
       ],
     }),
-    NINE.map((id) => makeAsset({ id, kind: 'image', hasAudio: false, hasVideo: false })),
+    NINE.map((id) =>
+      makeAsset({
+        id,
+        kind: 'image',
+        hasAudio: false,
+        hasVideo: false,
+        ...(feed
+          ? {
+              read: {
+                v: READ_VERSION,
+                seen: true,
+                palette: [{ hex: '#d06030', share: 0.8 }],
+                warmth: 0.2,
+                contrast: 0.5,
+                brightness: 0.6,
+                colour: 0.7,
+                light: 'indoor' as const,
+                shot: 'close' as const,
+                motion: 0.2,
+                moods: { cosy: 0.7 },
+                subjects: ['cat'],
+                occasions: { pets: 0.9 },
+                stages: {},
+                quality: 0.6,
+              },
+            }
+          : {}),
+      }),
+    ),
   )
   store.getState().dispatch('Add text', (d) => {
     insertTextClip(d, { text: 'Granny’s 80th', at: 0, duration: sec(3) })
@@ -117,13 +147,20 @@ const setup = async (opts: { recipe?: TrendRecipe } = {}) => {
       pollMs: 60_000,
     },
   }
-  const { result } = await autoEdit(ctx, {
-    target: 15,
-    vibe: 'natural',
-    language: 'en',
-    llm: false,
-    ...opts,
-  })
+  const { result } = await autoEdit(
+    ctx,
+    {
+      target: 15,
+      vibe: 'natural',
+      language: 'en',
+      llm: false,
+      ...opts,
+    },
+    {
+      trends: { get: async () => parseTrends({ recipes: feed }) },
+      ideas: async () => (recent ? [{ id: 'previous', idea: 'trend' }] : []),
+    },
+  )
   const id = store.getState().project!.id
   autoEditSessions.setState({ session: { projectId: id, result, active: 0 } })
   return store
@@ -186,6 +223,34 @@ describe('cutting to a trend', () => {
       ...NINE.slice(2).map(() => 'dissolve'),
       'fade',
     ])
+  })
+
+  it('automatically cuts to a current format supported by the image reads, without repeating it', async () => {
+    const at = new Date().toISOString()
+    const matched = {
+      ...SOFT,
+      firstSeen: at,
+      lastSeen: at,
+      suits: { ...SOFT.suits, subjects: ['cat'] },
+    }
+    const other = { ...matched, id: 'other', suits: { ...matched.suits, subjects: ['car'] } }
+    const expired = { ...matched, id: 'old', firstSeen: '2020-01-01T00:00:00.000Z' }
+    const store = await setup({}, [expired, other, matched])
+    whole(store)
+    expect(project(store).ideas?.had[0]).toBe('trend')
+    expect(autoEditSessions.getState().session!.result.creativeChoices!.templateRef).toBe(
+      'trend/soft',
+    )
+    expect(shots(store).at(-1)?.transitionIn?.type).toBe('fade')
+    const next = await setup({}, [matched], true)
+    expect(project(next).ideas?.had[0]).not.toBe('trend')
+    const unrelated = await setup({}, [other, expired])
+    expect(project(unrelated).ideas?.had[0]).not.toBe('trend')
+    const explicit = await setup({ recipe: TUNNEL }, [matched])
+    whole(explicit, true)
+    expect(autoEditSessions.getState().session!.result.creativeChoices!.templateRef).toBe(
+      'trend/tunnel',
+    )
   })
 
   it('makes the first edit that way when picked right after importing', async () => {

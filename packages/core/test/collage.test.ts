@@ -478,6 +478,36 @@ it.each([
 })
 
 describe('A longer one builds up to something', () => {
+  it.each([15, 30])(
+    'gives 30 photos fresh spreads with continuous motion in %i seconds',
+    (seconds) => {
+      const { p, shots } = whole(
+        (i) => ({ width: i % 3 ? 3024 : 4032, height: i % 3 ? 4032 : 3024 }),
+        { n: 30, seconds, cut: () => false },
+      )
+      const bands = layers(p).filter((c) => c.name?.endsWith('Band'))
+      expect(projectDuration(p)).toBe(seconds * SEC)
+      expect(new Set(shots.map((s) => s.clip.assetId)).size).toBe(30)
+      const groups = new Set<string>()
+      for (const e of shots) {
+        const on = bands.filter((c) => c.start === e.start)
+        if (!on.length) continue
+        const ids = on.map((c) => c.assetId)
+        expect(ids).toContain(e.clip.assetId)
+        expect(new Set(ids).size).toBe(ids.length)
+        const group = ids.join(',')
+        groups.add(group)
+        for (const c of on) {
+          const after = bands.find((x) => x.start === e.end && x.assetId === c.assetId)
+          if (!after) continue
+          expect(evaluate(c.transform.x, c.duration)).toBeCloseTo(evaluate(after.transform.x, 0), 1)
+        }
+      }
+      expect(groups.size).toBeGreaterThanOrEqual(2)
+      const all = [...groups].flatMap((g) => g.split(','))
+      expect(new Set(all).size).toBe(all.length)
+    },
+  )
   const { p, assets, concept, shots } = whole()
   const held = concept.shots.findIndex((s) => s.part === 'peak')
   const over = (i: number): MediaClip[] =>

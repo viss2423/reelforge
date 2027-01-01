@@ -112,6 +112,7 @@ import {
   textsIn,
 } from './textlayout.ts'
 import { sourceToTimeline } from './timemap.ts'
+import { contactSheet } from '../reel/contactSheet.ts'
 import { clearTechniques, FORM_TEXT } from '../reel/layers.ts'
 import { applySignature, type Signature, type SignatureRun } from '../reel/signatures.ts'
 import { applyTechniques } from '../reel/techniques.ts'
@@ -623,6 +624,7 @@ export function assembleAutoEdit(
   // 4. Creative timing: shots planned on the music (or a virtual grid at the style's tempo).
   let ending: AutoEditStats['ending']
   let transitions = 0
+  let sheet = false
   let grid: MusicGrid | undefined
   const punched = new Set<MediaClip>()
   let hero: MediaClip | undefined
@@ -652,7 +654,10 @@ export function assembleAutoEdit(
       },
       bpm && bpm >= 40 && bpm <= 240 ? { bpm, phraseBars: style.phraseBars } : style,
     )
-    if (!speech) {
+    sheet = !speech && contactSheet(p, clips, assets, target, grid, generated)
+    if (sheet) {
+      beatSynced = !grid.synthetic
+    } else if (!speech) {
       // Where the song opens up, in the time of the reel.
       const opens = musicClip && assets[musicClip.assetId]?.music?.section?.rise
       const rise =
@@ -682,20 +687,21 @@ export function assembleAutoEdit(
     } else {
       ending = said ? 'beat' : endOnBar(p, grid)
     }
-    transitions = placeTransitions(
-      p,
-      grid,
-      style,
-      rng,
-      plan.transition?.type,
-      punched,
-      speech,
-      assets,
-      slots,
-      montage,
-      momentOf,
-      plan.creative?.template?.joins === true,
-    )
+    if (!sheet)
+      transitions = placeTransitions(
+        p,
+        grid,
+        style,
+        rng,
+        plan.transition?.type,
+        punched,
+        speech,
+        assets,
+        slots,
+        montage,
+        momentOf,
+        plan.creative?.template?.joins === true,
+      )
   }
 
   // 5. The music ends exactly with the picture (never longer), fading out.
@@ -738,7 +744,7 @@ export function assembleAutoEdit(
   }
 
   // 7. Motion and effects.
-  if (creative && style && rng && grid) {
+  if (!sheet && creative && style && rng && grid) {
     moveShots(
       p,
       grid,
@@ -1015,8 +1021,9 @@ export function assembleAutoEdit(
     })
   }
 
-  if (!speech && grid && creative?.montage === 'recap') filmStrips(p, assets, grid, generated)
-  else if (!speech && grid && style && rng) {
+  if (!sheet && !speech && grid && creative?.montage === 'recap')
+    filmStrips(p, assets, grid, generated)
+  else if (!sheet && !speech && grid && style && rng) {
     const formed = creative?.signature
       ? applySignature(p, creative.signature, {
           assets,
