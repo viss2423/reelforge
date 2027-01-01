@@ -4,6 +4,11 @@
 import type { Toolchain } from '../contracts.ts'
 import type { MediaInfo } from './probe.ts'
 
+/** The picture read by every subject model, whether decoded here or from the saved file. */
+export const DECODE_SIDE = 640
+export const SUBJECT_FILTER = `scale='if(gte(iw,ih),${DECODE_SIDE},-2)':'if(gte(iw,ih),-2,${DECODE_SIDE})':flags=area,format=rgb24`
+export const SUBJECT_OUTPUT = ['-f', 'image2pipe', '-c:v', 'ppm', 'pipe:1'] as const
+
 /** Fits (w,h) into `maxLong` on the long side, keeping aspect, both dimensions even. */
 export const fitEven = (
   width: number,

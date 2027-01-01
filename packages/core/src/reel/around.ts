@@ -274,13 +274,12 @@ class Around {
         this.put(s, name, other, rects[1]!, from, to, 0.03),
       )
     } else {
-      // Three strips of the very picture that follows, one on every beat. (Never through a head.)
+      // Three strips align in time with the beat. Show all three from the first frame.
       if (isAlive(a)) return false
-      const pose = this.st.pose(s, from)
       const cuts = this.st.steps(from, Math.min(1_100_000, (to - from) * 0.55), 3)
       const last = cuts[2]!
-      // (Not at the opening: it would begin nearly empty.)
       if (last > to - 500_000 || from <= 0) return false
+      const pose = this.st.pose(s, last)
       const order = [
         [0, 1, 2],
         [1, 0, 2],
@@ -288,12 +287,25 @@ class Around {
         [0, 2, 1],
       ][turn % 4]!
       const across = turn % 2 === 0
-      const starts = [from, cuts[0]!, cuts[1]!]
       layers.push(
         ...order.map((k, i) => {
           const r = across ? { x: k * 360, y: 0, w: 360, h: H } : { x: 0, y: k * 640, w: W, h: 640 }
-          const c = this.st.layer(s, name, starts[i]!, last)
+          const c = this.st.layer(s, name, from, last)
           this.st.window(c, s, pose, r)
+          const { x, y, scale } = c.transform
+          const end = { x: x.value, y: y.value, s: scale.value }
+          const offset = (k === 1 ? -1 : 1) * (0.035 + i * 0.018)
+          const start = {
+            ...end,
+            x: end.x + (across ? 0 : W * offset),
+            y: end.y + (across ? H * offset : 0),
+          }
+          const settle = cuts[i]! - from
+          setPoses(c, [
+            { t: 0, pose: start },
+            { t: settle, pose: end, easing: 'easeOut' },
+            ...(settle < c.duration ? [{ t: c.duration, pose: end }] : []),
+          ])
           return c
         }),
       )

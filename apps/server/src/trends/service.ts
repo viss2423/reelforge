@@ -1484,7 +1484,11 @@ export class TrendsService {
 
   /** Today's trending sounds as profiles for trend-matched music (best first). */
   soundProfiles(n = 8): TrendSoundProfile[] {
-    return this.#sounds(this.#state.signals, n).map(soundProfile)
+    // Keep names in Trending. Only songs with musical evidence take up a matching slot.
+    return this.#sounds(this.#state.signals, this.#state.signals.length)
+      .filter(feelKnown)
+      .slice(0, n)
+      .map(soundProfile)
   }
 
   /** Source credits to show next to the data (some sources' terms require them). */

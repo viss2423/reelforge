@@ -68,6 +68,44 @@ const PHOTOS: Record<string, Asset> = {
 }
 const NONE: Crop = { left: 0, top: 0, right: 0, bottom: 0 }
 const moment = (a: Asset): AutoEditMoment => ({ assetId: a.id, start: 0, end: 2 * SEC })
+
+it('reveals all three strips together and settles them in three beats', () => {
+  const a = PHOTOS.landscape!
+  const assets = { [a.id]: a }
+  const target = 30 * SEC
+  const parts = reelOfParts(inViews([moment(a)], assets, target), assets)!
+  const beats = Array.from({ length: 65 }, (_, i) => i * 500_000)
+  const seed = 2
+  const concept = makeConcepts(parts.reel, { target, style: 'natural', seed }).find(
+    (x) => x.id === 'pulse',
+  )!
+  const told = applyConcept(
+    {
+      moments: parts.moments,
+      music: { beats },
+      creative: { style: 'natural', seed, target, ending: false },
+    },
+    concept,
+    parts.reel,
+    parts.assets,
+  )!
+  const p = createProject({ name: 'Strips' })
+  assembleAutoEdit(
+    p,
+    { ...told, moments: told.moments.map((m) => ({ ...m, assetId: a.id })) },
+    assets,
+  )
+  const strips = p.tracks
+    .flatMap((t) => t.clips)
+    .filter((c) => c.name?.endsWith('Piece by piece')) as MediaClip[]
+  expect(strips.length).toBeGreaterThanOrEqual(3)
+  for (const start of new Set(strips.map((c) => c.start))) {
+    const group = strips.filter((c) => c.start === start)
+    expect(group).toHaveLength(3)
+    expect(new Set(group.map((c) => c.duration)).size).toBe(1)
+    expect(new Set(group.map((c) => c.transform.x.keyframes[1]?.t)).size).toBe(3)
+  }
+})
 const width = (c: Crop): number => 1 - c.left - c.right
 const height = (c: Crop): number => 1 - c.top - c.bottom
 

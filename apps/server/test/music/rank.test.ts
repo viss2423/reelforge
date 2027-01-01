@@ -117,6 +117,19 @@ describe('trend order', () => {
     expect(ranked[0]!.trendMatch!.similarity).toBeGreaterThan(0.8)
     expect(ranked[0]!.reasons[0]).toBe('sounds like Club Hit')
   })
+  it('does not attach a chart name to a weak match or to a profile without musical evidence', () => {
+    const slow = track({ id: 'slow', bpm: 80, tags: ['ambient'], energy: 0.2 })
+    const unknown = { title: 'Recently named', artist: 'Guest', weight: 1 }
+    expect(scoreTrack(slow, { ...q, trend: [unknown] })).toEqual(scoreTrack(slow, q))
+    const weak = scoreTrack(slow, { ...q, trend: [unknown, ...trend] })
+    expect(weak.trendMatch).toBeUndefined()
+    expect(weak.reasons.join(' ')).not.toContain('sounds like')
+    const club = track({ id: 'club', bpm: 126, tags: ['dance', 'electronic'], energy: 0.8 })
+    expect(scoreTrack(club, { ...q, trend: [unknown, ...trend] }).trendMatch?.title).toBe(
+      'Club Hit',
+    )
+  })
+
   it('leaves scores alone without trending sounds', () => {
     const t = track({ id: 'a', bpm: 120 })
     expect(scoreTrack(t, { ...q, trend: [] })).toEqual(scoreTrack(t, q))

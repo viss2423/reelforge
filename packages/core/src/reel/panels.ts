@@ -1,4 +1,4 @@
-import { W, RUNS, setPoses } from './layers.ts'
+import { H, W, RUNS, setPoses } from './layers.ts'
 import { sameScene } from './read.ts'
 import { filling, placed, type Rect, type Shot, type Stage } from './signatures.ts'
 
@@ -29,7 +29,12 @@ function fit(s: Shot, rect: Rect): number {
   return (rect.w * rect.h) / (w * h)
 }
 
-export function panelPages(st: Stage, held: number | undefined, take: number) {
+export function panelPages(
+  st: Stage,
+  held: number | undefined,
+  take: number,
+  showSolo: (s: Shot) => void,
+) {
   const used = new Set<number>()
   const { shots } = st
   // Leave room for the opening, peak, finale and two distinct spreads.
@@ -48,7 +53,7 @@ export function panelPages(st: Stage, held: number | undefined, take: number) {
       const length = end - first.e.start
       if (
         length < 520_000 ||
-        length > 2_800_000 ||
+        (length > 2_800_000 && (n !== 2 || group.some((s) => s.e.end - s.e.start < 1_200_000))) ||
         group.some(
           (s) =>
             s.e.end - s.e.start < 320_000 ||
@@ -78,16 +83,27 @@ export function panelPages(st: Stage, held: number | undefined, take: number) {
     }
     if (!best) continue
     const { group, rects, layout } = best
-    const start = first.e.start,
-      duration = group.at(-1)!.e.end - start
+    // Long shots keep their individual entrances and exits. Use a spread
+    // only across the cut, one beat on each side of it.
+    const tail = group.at(-1)!
+    const bridge = tail.e.end - first.e.start > 2_800_000
+    const beat = Math.max(350_000, Math.min(680_000, st.run.beat))
+    const start = bridge ? st.frame(first.e.end - beat) : first.e.start
+    const end = bridge ? st.frame(first.e.end + beat) : tail.e.end
+    const duration = end - start
     const distance = Math.min(42, duration * 0.000025)
     const dir = (count + take) % 2 ? -1 : 1
+    const vertical = (count + take) % 3 === 1
+    const dx = vertical ? 0 : distance
+    const dy = vertical ? distance : 0
     // The same translation on both sides of every seam, with bleed only on the
     // outside. Split layers at source cuts so later edits retain valid anchors.
     const frames = rects.map((r) => ({
       ...r,
-      x: r.x === 0 ? -distance : r.x,
-      w: r.w + (r.x === 0 ? distance : 0) + (r.x + r.w === W ? distance : 0),
+      x: r.x === 0 ? -dx : r.x,
+      w: r.w + (r.x === 0 ? dx : 0) + (r.x + r.w === W ? dx : 0),
+      y: r.y === 0 ? -dy : r.y,
+      h: r.h + (r.y === 0 ? dy : 0) + (r.y + r.h === H ? dy : 0),
     }))
     if (
       group.some((s, j) => {
@@ -95,22 +111,27 @@ export function panelPages(st: Stage, held: number | undefined, take: number) {
         const r = rects[j]!
         const pose = filling(s, frames[j]!, 1, undefined, r)
         const x = pose.x + (s.head.x - 0.5) * s.w * pose.s
+        const y = pose.y + (s.head.y - 0.5) * s.h * pose.s
         return (
-          s.head.h * s.h * pose.s > r.h ||
-          x - distance / 2 < r.x ||
-          x + s.head.w * s.w * pose.s + distance / 2 > r.x + r.w
+          y - dy / 2 < r.y ||
+          y + s.head.h * s.h * pose.s + dy / 2 > r.y + r.h ||
+          x - dx / 2 < r.x ||
+          x + s.head.w * s.w * pose.s + dx / 2 > r.x + r.w
         )
       })
     )
       continue
     for (const on of group) {
-      const { start: from, end: to } = on.e
+      if (bridge) showSolo(on)
+      const from = Math.max(on.e.start, start),
+        to = Math.min(on.e.end, end)
       const layers = group.map((s, j) => {
         const frame = frames[j]!
         const pose = placed(frame)
         const at = (t: number) => ({
           ...pose,
-          x: pose.x + dir * distance * ((t - start) / duration - 0.5),
+          x: pose.x + dir * dx * ((t - start) / duration - 0.5),
+          y: pose.y + dir * dy * ((t - start) / duration - 0.5),
         })
         const c = st.window(
           st.layer(s, RUNS.band, from, to),

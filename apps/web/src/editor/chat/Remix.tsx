@@ -5,6 +5,7 @@ import {
   ChevronRight,
   GalleryVerticalEnd,
   Music,
+  Shuffle,
   SlidersHorizontal,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
@@ -20,7 +21,13 @@ import { cn } from '@/lib/cn.ts'
 import { templateLook } from '@/screens/home/templateLook.ts'
 import { useEditor } from '@/state/selectors.ts'
 import { AUTO_EDIT_LABEL, type AutoEditResult } from '../panels/ai/autoedit/flow.ts'
-import { remixAutoEdit, swapSong, type AutoEditSession } from '../panels/ai/autoedit/session.ts'
+import {
+  nextCombination,
+  remixWithSong,
+  remixAutoEdit,
+  swapSong,
+  type AutoEditSession,
+} from '../panels/ai/autoedit/session.ts'
 import { MusicPreviewButton } from '../panels/MusicPreviewButton.tsx'
 import { useThumbsIndex } from '../timeline/media.ts'
 import { PackText } from '../panels/PackText.tsx'
@@ -165,6 +172,7 @@ function RemixSheet({
   const [templateRef, setTemplate] = useState(initial)
   const [ideaId, setIdea] = useState(choices.ideaId)
   const [songId, setSong] = useState(music?.id)
+  const [auditioned, setAuditioned] = useState(session.triedSongs ?? [])
   const changed = templateRef !== initial || ideaId !== choices.ideaId
   const song = musicChoices?.find((t) => t.id === songId && t.id !== music?.id)
   const selectedMusic = song ?? music
@@ -186,9 +194,13 @@ function RemixSheet({
   const running = useAiTask('autoedit')?.status === 'running'
   const edited = useEditor((s) => s.history.undoLabel !== AUTO_EDIT_LABEL || !!s.transaction)
   const locked = running || edited
+  const next = reference
+    ? undefined
+    : nextCombination({ ...session, triedSongs: auditioned }, ideaId, songId)
   const apply = () => {
-    if (changed && !remixAutoEdit({ templateRef, ideaId, reference })) return
-    if (song) swapSong(song)
+    if (song && changed) remixWithSong(song, { ...catalog, templateRef, ideaId })
+    else if (song) swapSong(song)
+    else if (changed && !remixAutoEdit({ templateRef, ideaId, reference })) return
     onClose()
   }
   return (
@@ -223,6 +235,27 @@ function RemixSheet({
       }
     >
       <div className="flex flex-col gap-5" data-testid="remix-sheet">
+        {next && (
+          <button
+            type="button"
+            disabled={locked || reading}
+            onClick={() => {
+              setTemplate(next.templateRef)
+              setIdea(next.ideaId)
+              setSong(next.track.id)
+              setAuditioned((seen) => [next.track.id, ...seen.filter((id) => id !== next.track.id)])
+            }}
+            className="pressable flex min-h-12 items-center gap-3 rounded-lg bg-surface-2 px-3 py-2 text-left disabled:opacity-50"
+          >
+            <Shuffle size={18} className="shrink-0" aria-hidden />
+            <span className="flex min-w-0 flex-col">
+              <span className="text-small font-semibold">Try a new cut and song</span>
+              <span className="truncate text-small text-muted">
+                {choices.ideas.find((i) => i.id === next.ideaId)?.name} · {next.track.title}
+              </span>
+            </span>
+          </button>
+        )}
         {prior && (
           <button
             type="button"

@@ -9,6 +9,7 @@ import {
   insertStickerClip,
   insertTextClip,
   mainTrack,
+  musicClips,
   reelLength,
   sec,
   validateProject,
@@ -24,6 +25,7 @@ import {
 import type { AutoEditDeps } from '@/editor/panels/ai/autoedit/flow.ts'
 import {
   autoEditSessions,
+  nextCombination,
   remixAutoEdit,
   startAutoEdit,
   swapSong,
@@ -129,6 +131,62 @@ const song = async (): Promise<void> => {
   swapSong(next, store, deps, tasks)
   await vi.waitFor(() => expect(session().result.music?.id).toBe(next.id))
 }
+
+it('keeps the saved cut and song if the new recording cannot be loaded', async () => {
+  await auto()
+  const current = project()
+  const before = session()
+  const choices = before.result.creativeChoices!
+  const next = nextCombination(before, choices.ideaId)!
+  swapSong(
+    next.track,
+    store,
+    {
+      music: {
+        ...deps.music!,
+        import: async () => {
+          throw new Error('gone')
+        },
+      },
+    },
+    tasks,
+    { ...choices, ideaId: next.ideaId, templateRef: next.templateRef },
+  )
+  await vi.waitFor(() => expect(tasks.store.getState().tasks.autoedit?.error).toBeTruthy())
+  expect(project()).toBe(current)
+  expect(session()).toBe(before)
+})
+
+it('previews another idea and sound, then applies both on one undo step', async () => {
+  const original = project()
+  await auto()
+  const before = session()
+  const choices = before.result.creativeChoices!
+  const next = nextCombination(before, choices.ideaId)!
+  expect(next.ideaId).not.toBe(choices.ideaId)
+  expect(next.track.id).not.toBe(before.result.music?.id)
+  expect(session()).toBe(before)
+  expect(
+    nextCombination(
+      {
+        ...before,
+        result: { ...before.result, creativeChoices: { ...choices, preserveOrder: true } },
+      },
+      choices.ideaId,
+    ),
+  ).toBeUndefined()
+  swapSong(next.track, store, deps, tasks, {
+    ...choices,
+    ideaId: next.ideaId,
+    templateRef: next.templateRef,
+  })
+  await vi.waitFor(() => expect(session().result.music?.id).toBe(next.track.id))
+  expect(session().result.creativeChoices?.ideaId).toBe(next.ideaId)
+  expect(musicClips(project())).toHaveLength(1)
+  expect(session().previousCombination?.ideaId).toBe(choices.ideaId)
+  store.getState().undo()
+  expect(project().tracks).toEqual(original.tracks)
+})
 
 it.each<[string, () => void | Promise<void>]>([
   ['Auto edit', () => undefined],

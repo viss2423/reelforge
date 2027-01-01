@@ -478,7 +478,7 @@ it.each([
 })
 
 describe('A longer one builds up to something', () => {
-  it.each([15, 30])(
+  it.each([15, 30, 60])(
     'gives 30 photos fresh spreads with continuous motion in %i seconds',
     (seconds) => {
       const { p, shots } = whole(
@@ -490,7 +490,7 @@ describe('A longer one builds up to something', () => {
       expect(new Set(shots.map((s) => s.clip.assetId)).size).toBe(30)
       const groups = new Set<string>()
       for (const e of shots) {
-        const on = bands.filter((c) => c.start === e.start)
+        const on = bands.filter((c) => c.start >= e.start && c.start < e.end)
         if (!on.length) continue
         const ids = on.map((c) => c.assetId)
         expect(ids).toContain(e.clip.assetId)
@@ -501,6 +501,7 @@ describe('A longer one builds up to something', () => {
           const after = bands.find((x) => x.start === e.end && x.assetId === c.assetId)
           if (!after) continue
           expect(evaluate(c.transform.x, c.duration)).toBeCloseTo(evaluate(after.transform.x, 0), 1)
+          expect(evaluate(c.transform.y, c.duration)).toBeCloseTo(evaluate(after.transform.y, 0), 1)
         }
       }
       expect(groups.size).toBeGreaterThanOrEqual(2)

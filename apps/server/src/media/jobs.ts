@@ -14,7 +14,7 @@ import { inferScene, sceneModel } from '../ai/sceneHint.ts'
 import { analyzeSubject, decodeFrame, faceModel, saliencyModel } from '../ai/subject.ts'
 import type { JobContext, JobDefinition } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { photoCopies, photoFile } from './photo.ts'
+import { LOOKED_AT, photoCopies, photoFile } from './photo.ts'
 import { makeAudioProxy, makeProxy, wantsAudioProxy } from './proxy.ts'
 import {
   assetFieldsFromInfo,
@@ -228,15 +228,13 @@ const analysePicture = async (
   }
 }
 
-/** The copy of a photo that is looked at: more than any model sees. */
-const LOOKED_AT = 1440
-
-const analysePhoto = async (ctx: JobContext, asset: Asset): Promise<void> => {
+const analysePhoto = async (ctx: JobContext, asset: Asset, frame?: RgbFrame): Promise<void> => {
   try {
     const objects = objectModel(ctx.paths)
     let seen: RgbFrame | undefined
     const subject = await analyzeSubject({
       ffmpeg: ctx.tools.ffmpeg,
+      ...(frame ? { frame } : {}),
       file: await photoFile({ paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }, asset, LOOKED_AT),
       onFrame: (frame) => {
         seen = frame
@@ -315,10 +313,21 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
       return { sceneOnly: true }
     }
     let videoScene: Promise<void> | undefined
+    let analysis: RgbFrame | undefined
     const layout = await tracked(ctx, asset, 'thumbnails', async (info) => {
       const at = { paths: ctx.paths, ffmpeg: ctx.tools.ffmpeg }
-      const quick = await photoCopies(at, asset, info)
+      const quick = await photoCopies(
+        at,
+        asset,
+        info,
+        ctx.payload.pictureOnly
+          ? undefined
+          : (frame) => {
+              analysis = frame
+            },
+      )
       if (quick) return quick
+      analysis = undefined
       return makeThumbnails({
         tools: ctx.tools,
         info,
@@ -336,7 +345,7 @@ const thumbnails = define<{ assetId: string; sceneOnly?: boolean; pictureOnly?: 
       })
     })
     if (asset.kind === 'image' && !asset.paper && !ctx.payload.pictureOnly) {
-      await analysePhoto(ctx, asset)
+      await analysePhoto(ctx, asset, analysis)
       if (!looksCloser(ctx.store.getAsset(asset.id))) cutOutAhead(ctx, asset.id)
       else if (!ctx.signal.aborted)
         ctx.enqueue('head', { assetId: asset.id, added: true }, { assetId: asset.id })

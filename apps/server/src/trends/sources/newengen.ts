@@ -9,6 +9,7 @@
  * explanation says about the cut (formats.ts). A page not updated for three weeks gives
  * nothing.
  */
+import { feelTags } from '../sounds.ts'
 import { factsOf } from '../formats.ts'
 import type { FormatFacts, SourceItem, TrendSource } from '../types.ts'
 import { ROUNDUP_CATEGORY } from './tiktok-roundup.ts'
@@ -82,31 +83,33 @@ export const parseNewEngen = (html: string, url: string, now: Date): SourceItem[
     })
   }
 
-  const rows = (title: RegExp): string[] =>
+  const rows = (title: RegExp) =>
     [
       ...(sections.find((s) => title.test(s.title))?.body ?? '').matchAll(
-        /<li[^>]*>\s*(?:<p>)?\s*<strong>([\s\S]*?)<\/strong>/g,
+        /<li[^>]*>\s*(?:<p>)?\s*<strong>([\s\S]*?)<\/strong>([\s\S]*?)(?=<\/li>|<li\b|$)/g,
       ),
-    ].map((m) => text(m[1] ?? '').replace(/:$/, ''))
-  const sounds = rows(/\bsounds?\b/i).flatMap((s) => {
+    ].map((m) => ({ heading: text(m[1] ?? '').replace(/:$/, ''), description: text(m[2] ?? '') }))
+  const sounds = rows(/\bsounds?\b/i).flatMap(({ heading: s, description }) => {
     const m = /^["“](.+?)["”]\s*[–—-]\s*(.+)$/.exec(s)
-    return m ? [{ title: m[1]!, artist: m[2]! }] : []
+    // The first sentence describes the song. Later sentences are often about the video.
+    const tags = feelTags(description.split(/[.!?]/, 1)[0] ?? '')
+    return m ? [{ title: m[1]!, artist: m[2]!, tags }] : []
   })
   // Songs the formats themselves run on, after the ones from the page's own list.
   for (const f of out)
     if (f.format?.sound?.artist && !sounds.some((s) => s.title === f.format!.sound!.title))
-      sounds.push({ title: f.format.sound.title, artist: f.format.sound.artist })
+      sounds.push({ title: f.format.sound.title, artist: f.format.sound.artist, tags: [] })
   for (const [i, s] of sounds.entries())
     out.push({
       kind: 'sound',
       title: s.title,
       weight: weightOf(i, sounds.length),
-      meta: { artist: s.artist },
+      meta: { artist: s.artist, ...(s.tags.length ? { tags: s.tags } : {}) },
       from,
     })
-  const tags = rows(/\btalking about\b|\bhashtags?\b/i).filter((t) =>
-    /^#[\p{L}\p{N}_]{2,40}$/u.test(t),
-  )
+  const tags = rows(/\btalking about\b|\bhashtags?\b/i)
+    .map(({ heading }) => heading)
+    .filter((t) => /^#[\p{L}\p{N}_]{2,40}$/u.test(t))
   for (const [i, t] of tags.entries())
     out.push({ kind: 'post', title: t.toLowerCase(), weight: weightOf(i, tags.length), from })
   return out

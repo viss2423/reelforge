@@ -226,6 +226,15 @@ export const soundKey = (title: string): string =>
       .replace(/\s+-\s+.*$/, ''),
   )
 
+// A remix and a radio edit can share a genre with the original, but importing the
+// original as an exact match for either would give the creator a different song.
+const recordingKey = (title: string): string =>
+  /(?:[([]|\s+-\s+)[^()[\]]*\b(?:remix|edit|version|mix|cover|acoustic|instrumental|live|slowed|sped up)\b/i.test(
+    title,
+  )
+    ? normalize(title.replace(/[\u2018\u2019\u02bc]/g, "'"))
+    : soundKey(title)
+
 const artistsOf = (s: string): string[] =>
   s
     .split(/,|&| x | feat\.? /i)
@@ -339,7 +348,7 @@ export const extractDetailed = (bySource: readonly SourceBatch[], now: Date): Ex
           ...(item.meta?.link ? { link: item.meta.link } : {}),
           ...(item.meta?.tags?.length ? { tags: item.meta.tags } : {}),
         }
-        add('sound', soundKey(item.title), w, source, {
+        add('sound', recordingKey(item.title), w, source, {
           meta,
           niches: ['music', ...nichesOf(item.meta?.genre ?? '')],
           ...velocity,

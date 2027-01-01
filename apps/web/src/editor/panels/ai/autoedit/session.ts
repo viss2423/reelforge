@@ -51,7 +51,13 @@ import {
   isEdited,
 } from './flow.ts'
 import { sampleFilmstrips } from './filmstrip.ts'
-import { nextIdea, shapeVariant, withRecipe, withReference } from './creative.ts'
+import {
+  nextIdea,
+  shapeVariant,
+  withRecipe,
+  withReference,
+  type CreativeChoices,
+} from './creative.ts'
 import { httpMusic, httpTrends } from './httpPorts.ts'
 import { type MusicTrack } from './ports.ts'
 import type { FlowContext } from '../flows.ts'
@@ -64,6 +70,7 @@ export interface AutoEditSession {
   result: AutoEditResult
   previousCombination?: { templateRef: string; ideaId: string; preserveOrder?: boolean }
   active: number
+  triedSongs?: string[]
 }
 
 export const autoEditSessions = createStore<{ session: AutoEditSession | null }>()(() => ({
@@ -230,6 +237,40 @@ export const tryAnother = (store: EditorStoreApi = editorStore): boolean => {
   return true
 }
 
+/** Prepare the next visual idea and the least recently used suggested track.
+ * Only a library soundtrack can change. A recording or a pinned order stays put. */
+export function nextCombination(session: AutoEditSession, current: string, songId?: string) {
+  const { music, musicChoices, creativeChoices } = session.result
+  const variant = session.result.variants[session.active]
+  if (
+    !creativeChoices ||
+    !music?.imported ||
+    !music.id ||
+    !variant?.plan.music?.asset ||
+    variant.plan.music.clipId ||
+    variant.id === 'chrono' ||
+    variant.plan.captions
+  )
+    return
+  const recent = [songId, music.id, ...(session.triedSongs ?? [])]
+  const rank = (id: string) => (recent.includes(id) ? recent.indexOf(id) : Infinity)
+  const tracks = musicChoices?.filter((t) => t.id !== music.id)
+  const track = tracks?.toSorted((a, b) => rank(b.id) - rank(a.id))[0]
+  if (!track) return
+  let ideaId = nextIdea({ ...creativeChoices, ideaId: current })
+  if (ideaId === creativeChoices.ideaId) ideaId = nextIdea(creativeChoices)
+  if (!ideaId) return
+  const templateRef = creativeChoices.concepts?.some((c) => c.id === ideaId)
+    ? 'none'
+    : creativeChoices.templateRef
+  return { ideaId, templateRef, track }
+}
+
+/** Both changes are applied together only after the replacement has downloaded. */
+export function remixWithSong(track: MusicTrack, choices: CreativeChoices) {
+  swapSong(track, editorStore, autoEditDeps, aiTasks, choices)
+}
+
 /**
  * "Swap song": another of the suggested tracks replaces the music bed (never a second bed)
  * and the variants are re-planned on its beats. The active one replaces the Auto edit step.
@@ -239,6 +280,7 @@ export const swapSong = (
   store: EditorStoreApi = editorStore,
   deps: AutoEditDeps = autoEditDeps,
   tasks: AiTasks = aiTasks,
+  choices?: CreativeChoices,
 ): void =>
   tasks.start('autoedit', 'Swap song', async (ctx) => {
     const s = autoEditSessions.getState().session
@@ -300,11 +342,13 @@ export const swapSong = (
         if (energy) creative.energy = energy
         else delete creative.energy
       }
-      return { ...v, plan: { ...v.plan, music, ...(creative ? { creative } : {}) } }
+      const scored = { ...v, plan: { ...v.plan, music, ...(creative ? { creative } : {}) } }
+      return choices ? shapeVariant(scored, choices, s.result.assets) : scored
     })
     const result: AutoEditResult = {
       ...s.result,
       assets: { ...s.result.assets, [asset.id]: asset },
+      ...(choices ? { creativeChoices: choices } : {}),
       music: {
         title: track.title,
         id: track.id,
@@ -324,7 +368,23 @@ export const swapSong = (
       store.getState().redo()
       throw err
     }
-    autoEditSessions.setState({ session: { ...s, result } })
+    const before = s.result.creativeChoices
+    autoEditSessions.setState({
+      session: {
+        ...s,
+        result,
+        triedSongs: [...new Set([s.result.music?.id ?? '', ...(s.triedSongs ?? [])])].slice(0, 5),
+        ...(choices && before
+          ? {
+              previousCombination: {
+                templateRef: before.templateRef,
+                ideaId: before.ideaId,
+                preserveOrder: before.preserveOrder ?? false,
+              },
+            }
+          : {}),
+      },
+    })
     return {
       kind: 'done',
       message: `Music: ${track.title}${stats.beatSynced ? ' · cuts on its beat' : ''}`,
