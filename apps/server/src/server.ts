@@ -305,6 +305,7 @@ export const startServer = async (config: Config, opts: StartOptions): Promise<S
     const push = await PushService.open({
       dir: path.join(paths.root, 'push'),
       store,
+      reelStatus: (id) => reels.status(id),
       log,
       ...(testPushOrigin
         ? { allowed: (e) => e.startsWith(`${testPushOrigin}/`) || isPushService(e) }

@@ -78,6 +78,37 @@ describe('every photo is in the reel', () => {
           }
       })
 
+  it.each([0, 100, 128, 174])('100 photos in 5 s at %i bpm stay readable together', (bpm) => {
+    const { p, assets, list } = reel(100, 5, 'energetic', bpm)
+    const tiles = p.tracks
+      .filter((t) => t.kind === 'overlay')
+      .flatMap((t) => t.clips)
+      .filter((c): c is MediaClip => c.type === 'image')
+    expect(validateProject(p, assets)).toEqual([])
+    expect(reelLength(p)).toBe(5 * SEC)
+    expect(new Set(tiles.map((c) => c.assetId))).toEqual(new Set(list.map((a) => a.id)))
+    expect(tiles).toHaveLength(100)
+    expect(Math.min(...tiles.map((c) => c.duration))).toBeGreaterThanOrEqual(300_000)
+    const arrangements = new Set(
+      tiles
+        .filter((c) => c.backdrop)
+        .map(({ start }) =>
+          tiles
+            .filter((t) => t.start === start)
+            .map((t) => t.transform.y.value)
+            .join(','),
+        ),
+    )
+    expect(arrangements.size).toBeGreaterThanOrEqual(4)
+    for (let f = 0; f < 150; f++) {
+      const now = Math.round((f * SEC) / 30)
+      const visible = tiles.filter((c) => c.start <= now && c.start + c.duration > now)
+      expect(visible.length).toBeGreaterThanOrEqual(8)
+      expect(visible.length).toBeLessThanOrEqual(9)
+      expect(visible.filter((c) => c.backdrop)).toHaveLength(1)
+    }
+  })
+
   it('12 photos in 15 seconds are 12 photos, in the order given', () => {
     const { p, list } = reel(12, 15, 'energetic', 120)
     const order = [...shown(p)]

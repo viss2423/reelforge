@@ -1,5 +1,7 @@
 import {
   adaptSlots,
+  footageOf,
+  suggestRecipes,
   applyConcept,
   reelOfParts,
   hashSeed,
@@ -354,6 +356,32 @@ export function withReference(
   }
 }
 
+/** Only cut to a live format when the photos themselves support it. Avoid following
+ * a trend edit with another, even when the roundup changed its name. */
+export function trendForPhotos(
+  recipes: readonly TrendRecipe[],
+  photos: Asset[],
+  options: AutoEditOptions,
+  history: readonly string[],
+): TrendRecipe | undefined {
+  if (
+    options.had?.length ||
+    history.slice(0, 2).includes('trend') ||
+    photos.length < 4 ||
+    options.target / photos.length > 2.5 ||
+    photos.some((a) => a.kind !== 'image' || !a.read?.seen || a.read.subjects[0] === 'screen')
+  )
+    return undefined
+  const matches = suggestRecipes(recipes, photos.map(footageOf), {
+    now: Date.now(),
+    length: options.target,
+    vibe: options.vibe,
+    topic: [options.words, options.topic].filter(Boolean).join(' '),
+  })
+  // Chat can suggest a looser match. Automatic choices need stronger evidence.
+  return matches.find((p) => p.fit >= 0.65 && p.score >= 0.6)?.recipe
+}
+
 /** The choices with a trend picked: its cut, made for this many shots. */
 export function withRecipe(
   choices: CreativeChoices,
@@ -566,7 +594,8 @@ export function shapeVariant(
   else delete creative.montage
   delete creative.revealAt
   delete creative.wrapOpening
-  delete creative.idea
+  if (trend) creative.idea = 'trend'
+  else delete creative.idea
   if (id === 'strip' && !creative.template)
     creative.template = {
       slots: original.map((_, i) => ({ duration: i % 2 ? 1_500_000 : 1_000_000 })),

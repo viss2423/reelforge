@@ -9,7 +9,7 @@ import {
 } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
-import type { Job, ServerEvent } from '@reelforge/core'
+import type { Job, ReelStatus, ServerEvent } from '@reelforge/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isPushService, pushKeys, PushService } from '../../src/push/service.ts'
 import { createPushKeys, encrypt, MAX_PLAIN, Vapid } from '../../src/push/webpush.ts'
@@ -151,6 +151,7 @@ describe('the host', () => {
   let h: Harness
   let push: PushService
   let open: () => PushService
+  let reel: Pick<ReelStatus, 'run' | 'state'> | undefined
   let projectId: string
   let clean: () => Promise<void>
 
@@ -174,6 +175,7 @@ describe('the host', () => {
 
   beforeEach(async () => {
     sent.mockReset()
+    reel = { run: 'first', state: 'ready' }
     answers.length = 0
     const { paths, cleanup } = await tempData()
     let store: Harness['store'] | undefined
@@ -187,6 +189,7 @@ describe('the host', () => {
             getProject: (id) => store!.getProject(id),
           },
           log,
+          reelStatus: () => reel,
           retryMs: [5],
           fetch: ((url: string, init: never) => {
             sent(url, init)
@@ -299,9 +302,11 @@ describe('the host', () => {
 
   it('a subscription that is gone is forgotten; a service in trouble is asked again', async () => {
     await subscribe()
+    reel = { run: 'first', state: 'failed' }
     answers.push(503, 0)
     await push.notify('reel-failed', projectId)
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(h.store.getSetting('push.due')).toEqual([]))
+    expect(sent).toHaveBeenCalledTimes(2)
     expect(push.has(h.deviceId)).toBe(true)
     answers.length = 0
     answers.push(410)
@@ -311,12 +316,47 @@ describe('the host', () => {
     expect(sent).toHaveBeenCalledTimes(3)
   })
 
+  it('a device that opened the reel during a network outage skips the retry', async () => {
+    await subscribe()
+    answers.push(503)
+    push.watching = vi.fn<PushService['watching']>(async () => sent.mock.calls.length > 0)
+    await push.notify('reel-ready', projectId)
+    await vi.waitFor(() => expect(h.store.getSetting('push.due')).toEqual([]))
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(push.watching).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops recovered messages about a previous edit, even when both edits are ready', async () => {
+    await subscribe()
+    answers.push(503)
+    await push.notify('reel-ready', projectId)
+    push.stop()
+    reel = { run: 'second', state: 'ready' }
+    push = open()
+    await push.resume()
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(h.store.getSetting('push.due')).toEqual([])
+  })
+
+  it('rechecks the state after the device replies, before handing over the message', async () => {
+    await subscribe()
+    push.watching = async () => {
+      reel = { run: 'first', state: 'working' }
+      return false
+    }
+    await push.notify('reel-ready', projectId)
+    expect(sent).not.toHaveBeenCalled()
+    expect(h.store.getSetting('push.due')).toEqual([])
+  })
+
   it('a restart does not swallow what was not handed over, and repeats nothing', async () => {
     await subscribe()
     // Closed while the network is out; while it asks who is looking; and with nothing left.
     answers.push(0)
+    reel = { run: 'first', state: 'waiting' }
     await push.notify('reel-waiting', projectId)
     push.stop()
+    reel = { run: 'first', state: 'ready' }
     push = open()
     push.watching = () => new Promise(() => undefined)
     void push.notify('reel-ready', projectId)

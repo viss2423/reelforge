@@ -48,6 +48,7 @@ import {
 } from './paper.ts'
 import { FOOD, hueGap, hueOf, LIVING, sameScene, SETTINGS, signature } from './read.ts'
 import { filling, FULL, type Shot, type Stage } from './signatures.ts'
+import { panelPages } from './panels.ts'
 
 /** Where a piece lies: its middle, its width and how far it is turned, in degrees. */
 interface Spot {
@@ -266,6 +267,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   if (!sheets.length || !enoughPrints(photos.length, stills)) return
   const rng = seededRng(hashSeed(`${seed}|${shots.map((s) => s.clip.assetId).join()}`))
   const last = shots.at(-1)!
+  const panels = panelPages(st, held, take)
 
   /** A piece over a shot as a layer of its own, in the colours of the shot it is of. */
   const lay = (
@@ -342,7 +344,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   }
   /** Those shown before this one, newest first. */
   const before = (s: Shot): Shot[] =>
-    st.once(photos.filter((x) => x.e.index < s.e.index && x.moment !== s.moment).toReversed())
+    st.once(
+      photos
+        .filter((x) => x.e.index < s.e.index && x.moment !== s.moment && !panels.has(x.moment))
+        .toReversed(),
+    )
 
   /** Who came by as a cut-out, how often, and on which page last. */
   const been = new Map<Shot, { times: number; page: number }>()
@@ -385,6 +391,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   let high = true
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
+  let solo = 0
   for (const s of shots) {
     if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     pages++
@@ -525,7 +532,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
       // One that was on two pages has been seen, as long as there are others.
       const seen = before(s)
       const fresh = seen.filter((x) => (shown.get(x.moment) ?? 0) < 2)
-      const old = fresh.length ? fresh : seen
+      const old = panels.size
+        ? fresh.filter((x) => x.e.index < s.e.index - 1)
+        : fresh.length
+          ? fresh
+          : seen
       const up = mine.cut && risen(s, mine.cut)
       const come = start >= titled ? guests(s, old.filter(known), 2, true) : []
       const flat = s.w > 1.15 * s.h
@@ -704,11 +715,14 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   function wholeCanvas(s: Shot, from: Us): void {
     const b = s.subject
     const [w, long] = [s.w * Math.max(W / s.w, H / s.h), s.clip.duration - from]
-    if (w > 1.3 * W && !s.moving) {
+    // A 3:4 portrait is wider than a vertical canvas too. Treating every
+    // portrait as a landscape made whole sequences pan by the same 76 px.
+    const mode = panels.size ? solo++ % 3 : 0
+    if (w > 1.3 * W && !s.moving && (mode === 0 || s.w > s.h)) {
       // Of a wide one there is more at the sides: it goes by, over everybody who is in it.
       const mid = (b ? b.x + b.w / 2 : s.fx) * w
       const wish = b ? Math.max(0.07 * W, b.w * w * 1.1 - W) / 2 : 0.07 * W
-      const far = Math.min(wish, (0.21 * long) / 1000)
+      const far = Math.min(wish, ((panels.size ? 0.075 : 0.21) * long) / 1000)
       const pose = (to: number): Pose => ({
         ...filling(s, FULL),
         x: clamp(W / 2 - (mid + to * far - w / 2), W - w / 2, w / 2),
@@ -724,11 +738,13 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     // Where all of them can be seen they are; else what was found to look at.
     const fx = b && b.w * s.w <= W * 1.1 ? b.x + b.w / 2 : s.fx
     const at = (zoom: number) => filling({ ...s, fx }, FULL, zoom)
+    const zoom = panels.size ? 1 + Math.min(0.07, long * 0.000000075) : 1.07
+    const open = at(mode === 2 ? zoom : 1)
     s.clip.motionOrigin = clone(st.run.origin)
     setPoses(s.clip, [
-      { t: 0, pose: at(1) },
-      ...(from ? [{ t: from, pose: at(1) }] : []),
-      { t: s.clip.duration, pose: at(1.07) },
+      { t: 0, pose: open },
+      ...(from ? [{ t: from, pose: open }] : []),
+      { t: s.clip.duration, pose: at(mode === 2 ? 1 : zoom) },
     ])
   }
 
@@ -911,7 +927,11 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     // Two columns, and as many rows as prints of the shape most of them have fill.
     const wides = all.filter(flat).length > all.length / 2
     const rows = WALLED / 2
-    const on = all.toSorted((x, y) => Number(flat(y) === wides) - Number(flat(x) === wides))
+    const on = all.toSorted(
+      (x, y) =>
+        (panels.size ? (shown.get(x.moment) ?? 1) - (shown.get(y.moment) ?? 1) : 0) ||
+        Number(flat(y) === wides) - Number(flat(x) === wides),
+    )
     const { cut, torn } = own(s)!
     // A wide one is seen as a whole here, before the canvas takes the middle of it.
     const front = cut && known(s) && upright(s) ? cut : torn!
