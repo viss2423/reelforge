@@ -2,8 +2,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   asksForCreative,
+  asksForWords,
   dislikesIt,
   offersSong,
+  overhaul,
   songAsked,
   wantsAnother,
   wantsSong,
@@ -182,4 +184,37 @@ describe('which song is asked for', () => {
     'make a song about my dog',
     'change the song to something romantic and make it 15 seconds',
   ])('leaves "%s" to the others', (q) => expect(songAsked(q)).toBeUndefined())
+})
+
+describe('a complaint about the whole edit', () => {
+  it.each([
+    [
+      'Please remove all the wordings in every frame and make it more aesthetic as well please it looks like a slide show',
+      true,
+    ],
+    ['it looks like a slideshow', false],
+    ['this is just a slide show bro', false],
+    ['it still feels like a powerpoint presentation, no text please', true],
+    ['make it more aesthetic', false],
+    ['not aesthetic at all', false],
+    ['the edit isn’t aesthetic enough, take out the words', true],
+  ])('%s', (q, noWords) => {
+    expect(overhaul(q)).toEqual({ noWords })
+    expect(wantsAnother(q)).toBe(true)
+  })
+  it.each([
+    'remove all the text',
+    'make a slideshow of these photos',
+    'it looks like a slideshow, make it 10 seconds',
+    'make it more aesthetic and add the title Goa',
+    'make it brighter',
+    'add a song called aesthetic',
+    '',
+  ])('not: %s', (q) => expect(overhaul(q)).toBeUndefined())
+  it('knows who asks for words', () => {
+    for (const q of ['add a title', 'with the text Goa 2026', 'put some captions on it'])
+      expect(asksForWords(q)).toBe(true)
+    for (const q of ['', undefined, 'make a reel, no text', 'remove all the words', 'a calm reel'])
+      expect(asksForWords(q)).toBe(false)
+  })
 })
