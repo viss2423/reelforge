@@ -208,7 +208,7 @@ describe('hook text that comes later', () => {
   const copy = { hooks: ['Nobody tells you this'], caption: 'c', hashtags: ['#a'] }
 
   it('shows the edit first and adds the words to the same undo step', async () => {
-    startAutoEdit({ ...ai, llm: true }, deps, tasks)
+    startAutoEdit({ ...ai, llm: true, words: 'with a title' }, deps, tasks)
     await done()
     expect(shown()).toBe(PHOTOS)
     expect(texts()).toEqual([])
@@ -220,7 +220,7 @@ describe('hook text that comes later', () => {
   })
 
   it('leaves the reel alone once the creator has edited it', async () => {
-    startAutoEdit({ ...ai, llm: true }, deps, tasks)
+    startAutoEdit({ ...ai, llm: true, words: 'with a title' }, deps, tasks)
     await done()
     store.getState().dispatch('Trim', (d) => {
       d.tracks.find((t) => t.kind === 'main')!.clips[0]!.duration -= 33_333
