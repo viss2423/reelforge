@@ -125,8 +125,8 @@ describe.each(IDS)('Between the forms of %s', (id) => {
       expect(Math.abs(evaluate(c.transform.x, 0) - mid.x)).toBeLessThan(1)
       expect(Math.abs(evaluate(c.transform.y, 0) - mid.y)).toBeLessThan(1)
       // A video runs on through the cut.
-      if (c.type === 'video')
-        expect(Math.abs(c.in + (into.start - c.start) * c.speed - clip.in)).toBeLessThan(2000)
+      const late = c.type === 'video' ? c.in + (into.start - c.start) * c.speed - clip.in : 0
+      expect(Math.abs(late)).toBeLessThan(2000)
     }
   })
 })
