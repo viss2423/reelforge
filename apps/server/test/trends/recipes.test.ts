@@ -50,6 +50,19 @@ describe('New Engen pages', () => {
     ])
   })
 
+  it('takes mood words from the song description, not its title, the video instructions or the next song', () => {
+    const page = fixture('newengen-tiktok.html').replace(
+      'For dancing.',
+      'Catchy and high-energy, with a beat for dancing. Film a dreamy scene.',
+    )
+    const songs = parseNewEngen(page, 'https://newengen.com/insights/tiktok-trends/', NOW).filter(
+      (item) => item.kind === 'sound',
+    )
+    expect(songs.find((s) => s.title === 'DOD')?.meta?.tags).toEqual(['high-energy'])
+    expect(songs.find((s) => s.title === 'Winter Lights')?.meta?.tags).toBeUndefined()
+    expect(JSON.stringify(songs)).not.toContain('Catchy')
+  })
+
   it('says where and when, and keeps none of their text', async () => {
     for (const { item } of await listed()) {
       expect(item.from).toMatchObject({ name: 'New Engen', date: '2026-11-18T00:00:00.000Z' })

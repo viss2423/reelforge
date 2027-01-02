@@ -170,6 +170,9 @@ export const bestTrendMatch = (
 ): { sound: TrendSoundProfile; similarity: number; score: number } | undefined => {
   let best: { sound: TrendSoundProfile; similarity: number; score: number } | undefined
   for (const s of sounds) {
+    // A name alone cannot establish musical similarity.
+    if (!s.bpm && !s.genre && !s.mood && !s.tags?.length && s.energy === undefined && !s.key)
+      continue
     const similarity = trendSimilarity(t, s)
     const score = similarity * (0.7 + 0.3 * (s.weight ?? 1))
     if (!best || score > best.score) best = { sound: s, similarity, score }
@@ -323,10 +326,12 @@ export const scoreTrack = (t: LibraryTrack, q: RankQuery): RankedTrack => {
   const trend = q.trend?.length ? bestTrendMatch(t, q.trend) : undefined
   if (!trend) return { ...t, score: Math.round(score * 1000) / 1000, reasons }
   const alike = q.styles?.length ? 0.15 : 0.45
-  if (trend.similarity >= 0.6) reasons.unshift(`sounds like ${trend.sound.title}`)
+  const blended = Math.round(((1 - alike) * score + alike * trend.score) * 1000) / 1000
+  if (trend.similarity < 0.6) return { ...t, score: blended, reasons }
+  reasons.unshift(`sounds like ${trend.sound.title}`)
   return {
     ...t,
-    score: Math.round(((1 - alike) * score + alike * trend.score) * 1000) / 1000,
+    score: blended,
     reasons,
     trendMatch: {
       title: trend.sound.title,

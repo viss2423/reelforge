@@ -3,6 +3,7 @@
  * "Change something?" opens the reel chat, "Make another" starts a new reel from the same
  * media. Shown under the top bar until dismissed; phones have it in the header and the chat.
  */
+import { distinctSources, reelLength, type Project } from '@reelforge/core'
 import { MessagesSquare, CircleCheck, Copy, Shuffle, X } from 'lucide-react'
 import { useState } from 'react'
 import { useStore } from 'zustand'
@@ -22,6 +23,7 @@ import {
 } from '../panels/ai/autoedit/session.ts'
 import { vibeById } from '../panels/ai/autoedit/style.ts'
 import { ROOT_PANEL } from '../panels/panelIds.ts'
+import { mainMediaClips } from '../panels/model/draft.ts'
 import { useEditorMode } from '../mode.ts'
 import { openReelChat } from './chat.ts'
 import { activeConcept, selectedPreset, trendSource } from '../panels/ai/autoedit/creative.ts'
@@ -192,13 +194,47 @@ export function AutoEditResultTools() {
 /** Projects whose result bar was closed (while the app is open). */
 const dismissed = createStore<{ ids: readonly string[] }>()(() => ({ ids: [] }))
 
+/** Only claim a shortage when we know the lengths of all the source videos. */
+const shortFootage = (session: AutoEditSession, project: Project): string | undefined => {
+  const target = session.result.variants[session.active]?.plan.creative?.target
+  // Ignore sub-second differences from beat alignment and frame rounding.
+  if (!target || reelLength(project) >= target - 500_000) return
+  let available = 0
+  for (const { assetId } of distinctSources(mainMediaClips(project))) {
+    const asset = session.result.assets[assetId]
+    if (asset?.kind !== 'video' || !asset.duration) return
+    available += asset.duration
+  }
+  if (!available || available >= target - 500_000) return
+  return `${Math.round(available / 100_000) / 10} s of footage. Add clips for ${target / 1_000_000} s.`
+}
+
 export function AutoEditResultBar() {
   const projectId = useEditor((s) => s.project?.id)
   const session = useAutoEditSession(projectId)
   const closed = useStore(dismissed, (s) => !!projectId && s.ids.includes(projectId))
   const phone = useIsPhone()
   const onTop = useAutoEditOnTop()
-  if (phone || !session || !projectId || closed) return null
+  const lost = useLost()
+  const project = useEditor((s) => (onTop && session && !closed ? s.project : null))
+  if (!session || !projectId || closed) return null
+  const short = project && !lost ? shortFootage(session, project) : undefined
+  if (phone && !short) return null
+  const dismiss = (
+    <IconButton
+      size="sm"
+      label="Dismiss"
+      icon={<X size={16} />}
+      onClick={() => dismissed.setState((s) => ({ ids: [...s.ids, projectId] }))}
+    />
+  )
+  if (phone)
+    return (
+      <div role="status" className="flex shrink-0 items-center gap-1 bg-surface pl-3 text-small">
+        <span className="flex-1">{short}</span>
+        {dismiss}
+      </div>
+    )
   const format = formatOf(session)
   return (
     <div
@@ -213,7 +249,7 @@ export function AutoEditResultBar() {
             {format}
           </span>
         )}
-        <ResultText session={session} />
+        {short ?? <ResultText session={session} />}
       </span>
       <RemixButton compact session={session} />
       {onTop && (
@@ -230,12 +266,7 @@ export function AutoEditResultBar() {
       )}
       <SwapSong session={session} />
       <AutoEditFollowUps compact />
-      <IconButton
-        size="sm"
-        label="Dismiss"
-        icon={<X size={16} />}
-        onClick={() => dismissed.setState((s) => ({ ids: [...s.ids, projectId] }))}
-      />
+      {dismiss}
     </div>
   )
 }

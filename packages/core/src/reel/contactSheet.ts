@@ -71,7 +71,7 @@ export function contactSheet(
   const fps = p.settings.fps
   if (
     count < 6 ||
-    target / count >= 125_000 ||
+    target / count >= 150_000 ||
     target < count * Math.floor(1_000_000 / fps) ||
     clips.some((c) => c.type !== 'image')
   )

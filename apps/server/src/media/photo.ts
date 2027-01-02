@@ -12,17 +12,21 @@ import { existsSync } from 'node:fs'
 import { rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import type { Asset } from '@reelforge/core'
+import { PpmStreamParser, type RgbFrame } from '../ai/reframe/frames.ts'
 import type { DataPaths } from '../contracts.ts'
 import { assetDir, assetFile } from '../paths.ts'
-import { FFMPEG_BASE, run } from './ffmpeg.ts'
+import { FFMPEG_BASE, FfmpegError, run } from './ffmpeg.ts'
 import { inDisplayP3 } from './icc.ts'
-import { fitEven } from './filters.ts'
+import { fitEven, SUBJECT_FILTER, SUBJECT_OUTPUT } from './filters.ts'
 import { readMediaInfo, type MediaInfo } from './probe.ts'
 import { POSTER_LONG_SIDE, thumbsLayout, type ThumbsIndex } from './thumbnails.ts'
 
 /** Long sides kept. The first fills 1080×1920 with a 4:3 photo lying on its side, zoomed 1.25×. */
 export const PHOTO_SIDES = [3240, 2160, 1440] as const
 export type PhotoSide = (typeof PHOTO_SIDES)[number]
+
+/** Analysis always sees the same compressed preview as a later read from disk. */
+export const LOOKED_AT = 1440
 
 /** Changes when the pictures are made differently: earlier ones are then made again. */
 const VERSION = 1
@@ -139,13 +143,51 @@ const make = async (d: PhotoDeps, asset: Asset, small?: SmallPictures): Promise<
     const little = small?.sizes.map((x) => ({ ...x, to: x.file, file: `${x.file}.part` })) ?? []
     parts.push(...[...outputs, ...little].map((x) => x.file))
     const p3 = await inDisplayP3(input)
-    await run(
-      d.ffmpeg,
-      photoArgs(input, outputs, { p3, clear, small: little, tiles: info?.tiles }),
-      {
-        timeoutMs: 60_000,
-      },
-    )
+    const args = photoArgs(input, outputs, { p3, clear, small: little, tiles: info?.tiles })
+    const options = { timeoutMs: 60_000 }
+    if (small?.onAnalysis) {
+      // Loop the encoded preview back into a decoder. Splitting the original pixels instead
+      // would change what the models see, especially in the presence of JPEG artefacts.
+      const index = outputs.findIndex((x) => x.side === LOOKED_AT)
+      const loop = [
+        '-dec',
+        `${index}:0`,
+        '-filter_complex',
+        `[dec:0]${SUBJECT_FILTER}[analysis]`,
+        '-map',
+        '[analysis]',
+        '-frames:v',
+        '1',
+        ...SUBJECT_OUTPUT,
+      ]
+      try {
+        let frame: RgbFrame | undefined
+        let parser: PpmStreamParser | undefined = new PpmStreamParser((f) => {
+          frame = f
+        })
+        await run(d.ffmpeg, [...args, ...loop], {
+          ...options,
+          onStdout(bytes) {
+            try {
+              parser?.push(bytes)
+            } catch {
+              parser = undefined
+            }
+          },
+        })
+        // Missing or malformed output is harmless: the caller can read the saved file.
+        if (parser && frame) small.onAnalysis(frame)
+      } catch (err) {
+        // A build missing loopback support can still make all the ordinary copies.
+        if (
+          !(err instanceof FfmpegError) ||
+          err.code === null ||
+          !/\bdec\b|loopback|ppm/i.test(err.stderr)
+        )
+          throw err
+        await run(d.ffmpeg, args, options)
+      }
+    } else await run(d.ffmpeg, args, options)
     for (const x of little) await rename(x.file, x.to)
     // The large one last: where it is, all are.
     for (const x of outputs.toReversed()) await rename(x.file, x.to)
@@ -166,6 +208,7 @@ export interface PhotoDeps {
 const isPhoto = (a: Asset): boolean => a.kind === 'image' && !a.paper && a.mime !== 'image/svg+xml'
 
 interface SmallPictures {
+  onAnalysis?: ((frame: RgbFrame) => void) | undefined
   sizes: { width: number; height: number; quality: number; file: string }[]
 }
 
@@ -178,12 +221,14 @@ export const photoCopies = async (
   d: PhotoDeps,
   asset: Asset,
   info: MediaInfo,
+  onAnalysis?: (frame: RgbFrame) => void,
 ): Promise<ThumbsIndex | undefined> => {
   if (!isPhoto(asset) || !info.width || !info.height) return undefined
   if (made(d.paths, asset.id, PHOTO_SIDES[0]) || making.has(asset.id)) return undefined
   const layout = { ...thumbsLayout(1, info.width, info.height), count: 1, columns: 1, rows: 1 }
   const file = (v: 'poster' | 'thumbs' | 'thumbsIndex') => assetFile(d.paths, asset, v)
   const work = make(d, asset, {
+    onAnalysis,
     sizes: [
       { ...fitEven(info.width, info.height, POSTER_LONG_SIDE), quality: 3, file: file('poster') },
       {

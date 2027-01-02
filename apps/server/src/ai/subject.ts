@@ -27,6 +27,7 @@ import type { AssetSubject } from '@reelforge/core'
 import * as ort from 'onnxruntime-node'
 import type { DataPaths } from '../contracts.ts'
 import { FFMPEG_BASE, run } from '../media/ffmpeg.ts'
+import { SUBJECT_FILTER, SUBJECT_OUTPUT } from '../media/filters.ts'
 import { detectThings, labelsOf, mainThing } from './labels.ts'
 import { PHOTO_THREADS, withSession } from './onnx.ts'
 import { YunetDetector } from './reframe/detector.ts'
@@ -46,7 +47,7 @@ export const saliencyModel = (paths: DataPaths): string =>
 export const MODEL_WEIGHT = 0.7
 
 /** Long side of the decoded frame (face detection). */
-export const DECODE_SIDE = 640
+export { DECODE_SIDE } from '../media/filters.ts'
 /** Long side of the saliency thumbnail. */
 export const SALIENCY_SIDE = 128
 
@@ -429,12 +430,8 @@ export const decodeArgs = (file: string, seek?: number): string[] => [
   '-frames:v',
   '1',
   '-vf',
-  `scale='if(gte(iw,ih),${DECODE_SIDE},-2)':'if(gte(iw,ih),-2,${DECODE_SIDE})':flags=area,format=rgb24`,
-  '-f',
-  'image2pipe',
-  '-c:v',
-  'ppm',
-  'pipe:1',
+  SUBJECT_FILTER,
+  ...SUBJECT_OUTPUT,
 ]
 
 /** Decodes one frame of `file` (seconds `seek` in, for videos) as packed RGB. */
@@ -528,6 +525,8 @@ export const subjectOfFrame = async (
 export const analyzeSubject = async (o: {
   ffmpeg: string
   file: string
+  /** Already decoded from the encoded photo during import. */
+  frame?: RgbFrame
   /** YuNet model path (faces); absent → saliency only. */
   faceModel?: string
   /** U²-Netp model path (learned saliency); absent → the hand-made cues only. */
@@ -540,10 +539,12 @@ export const analyzeSubject = async (o: {
   seek?: number
   signal?: AbortSignal
 }): Promise<AssetSubject> => {
-  const frame = await decodeFrame(o.ffmpeg, o.file, {
-    ...(o.seek !== undefined ? { seek: o.seek } : {}),
-    ...(o.signal ? { signal: o.signal } : {}),
-  })
+  const frame =
+    o.frame ??
+    (await decodeFrame(o.ffmpeg, o.file, {
+      ...(o.seek !== undefined ? { seek: o.seek } : {}),
+      ...(o.signal ? { signal: o.signal } : {}),
+    }))
   // Side by side: each of them leaves most of the processor idle.
   const also = o.onFrame?.(frame)
   const things = o.objectModel

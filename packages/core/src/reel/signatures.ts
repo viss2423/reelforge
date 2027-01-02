@@ -75,6 +75,7 @@ import {
 import { isAlive } from './views.ts'
 import { around, tooWide } from './around.ts'
 import { collage } from './collage.ts'
+import { enterPrint } from './inset.ts'
 import { readAt } from './film.ts'
 import { hueOf, sameMoment, sameScene, type PictureRead } from './read.ts'
 
@@ -1934,5 +1935,6 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
     if (!sign.fast || (!sequence(st, form) && !pairLayouts(st, form))) RUNNING[form](st)
     typeOver(st, BIG[sign.id])
   }
+  enterPrint(st, sign)
   return st.touched
 }

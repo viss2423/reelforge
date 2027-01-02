@@ -50,6 +50,26 @@ describe('signal extraction', () => {
     expect(sounds.find((x) => x.text === 'something just like this')?.meta?.bpm).toBe(102.9)
   })
 
+  it('keeps distinct recordings out of an exact title match for the original', () => {
+    const items = ['Glow', 'Glow (Strings Version)', 'Glow - Radio Edit', 'Glow (Remix)'].map(
+      (title) => ({
+        kind: 'sound' as const,
+        title,
+        weight: 1,
+        meta: { artist: 'Amber' },
+      }),
+    )
+    const sounds = extractSignals([{ source: 'newengen-instagram-roundup', items }], NOV).filter(
+      (x) => x.kind === 'sound',
+    )
+    expect(sounds.map((x) => x.text).toSorted()).toEqual([
+      'glow',
+      'glow radio edit',
+      'glow remix',
+      'glow strings version',
+    ])
+  })
+
   it('adds calendar moments so there is always something in season', () => {
     const s = extractSignals([], NOV)
     expect(topOf(s, 'topic', 10).map((x) => x.text)).toEqual(

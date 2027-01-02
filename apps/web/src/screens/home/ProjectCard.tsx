@@ -1,8 +1,8 @@
 import type { ReelStatus } from '@reelforge/core'
 import { Copy, CopyPlus, Ellipsis, Trash2 } from 'lucide-react'
-import { lazy, Suspense, useState, type MouseEvent } from 'react'
+import { lazy, Suspense, useState, useSyncExternalStore, type MouseEvent } from 'react'
 import { Link } from 'react-router'
-import { api } from '@/api/index.ts'
+import { api, ApiError } from '@/api/index.ts'
 import { usePrepareEditor, useDeleteProject, useDuplicateProject } from '@/api/queries.ts'
 import type { ProjectSummary } from '@/api/schemas.ts'
 import { Button } from '@/components/Button.tsx'
@@ -11,9 +11,12 @@ import { toast } from '@/components/Toast.tsx'
 import { cn } from '@/lib/cn.ts'
 import { formatAgo, formatDuration, formatRelative } from '@/lib/format.ts'
 import { hasOpenImport } from '@/state/imports.ts'
+import { onConnection, outOfReach } from '@/state/connection.ts'
 import { timeLeft } from '@/state/reels.ts'
 import { useUploads } from '@/state/uploads.ts'
 import { Logo } from '../Logo.tsx'
+
+const ignoreConnection = () => () => {}
 
 const RemakeSheet = lazy(async () => ({
   default: (await import('@/editor/chat/RemakeSheet.tsx')).RemakeSheet,
@@ -63,6 +66,7 @@ export function ProjectCard({
   const [dropMedia, setDropMedia] = useState(false)
   const prepare = usePrepareEditor()
   const remove = useDeleteProject()
+  const offline = useSyncExternalStore(confirm ? onConnection : ignoreConnection, outOfReach)
   const duplicate = useDuplicateProject()
 
   const cover = project.coverAt !== undefined && !bad.cover
@@ -243,6 +247,7 @@ export function ProjectCard({
             onClick={() => {
               setMenu(false)
               setDropMedia(false)
+              remove.reset()
               setConfirm(true)
             }}
           >
@@ -282,10 +287,10 @@ export function ProjectCard({
               block
               variant="danger"
               loading={remove.isPending}
+              disabled={offline}
               onClick={() =>
                 remove.mutate(dropMedia ? { id: project.id, media: 'unused' } : project.id, {
                   onSuccess: () => setConfirm(false),
-                  onError: (e) => toast.error('Could not delete', e.message),
                 })
               }
             >
@@ -294,6 +299,17 @@ export function ProjectCard({
           </>
         }
       >
+        {offline ? (
+          <p role="status" className="text-small">
+            Reconnect to your computer to delete this reel.
+          </p>
+        ) : remove.error ? (
+          <p role="alert" className="text-small text-danger">
+            {remove.error instanceof ApiError && remove.error.status === 0
+              ? 'The computer did not confirm deletion. Check your reels before trying again.'
+              : remove.error.message}
+          </p>
+        ) : null}
         <label className="flex min-h-11 items-center gap-3 text-small">
           <input
             type="checkbox"

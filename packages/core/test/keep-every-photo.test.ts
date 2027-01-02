@@ -109,6 +109,14 @@ describe('every photo is in the reel', () => {
     }
   })
 
+  it('holds groups instead of flashing forty photos one at a time in five seconds', () => {
+    const { p } = reel(40, 5, 'energetic', 120)
+    const tiles = p.tracks.filter((t) => t.kind === 'overlay').flatMap((t) => t.clips)
+    expect(tiles.length).toBe(40)
+    expect(Math.min(...tiles.map((c) => c.duration))).toBeGreaterThanOrEqual(300_000)
+    expect(reelLength(p)).toBe(5 * SEC)
+  })
+
   it('12 photos in 15 seconds are 12 photos, in the order given', () => {
     const { p, list } = reel(12, 15, 'energetic', 120)
     const order = [...shown(p)]

@@ -3,8 +3,11 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { crc32, deflateSync } from 'node:zlib'
 import { newId, type Asset } from '@reelforge/core'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { decodeFrame } from '../../src/ai/subject.ts'
+import type { RgbFrame } from '../../src/ai/reframe/frames.ts'
 import type { DataPaths } from '../../src/contracts.ts'
+import * as ffmpeg from '../../src/media/ffmpeg.ts'
 import { run } from '../../src/media/ffmpeg.ts'
 import { photoArgs, photoCopies, photoFile } from '../../src/media/photo.ts'
 import { probeFile, readMediaInfo, writeMediaInfo } from '../../src/media/probe.ts'
@@ -186,6 +189,53 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
   })
 
+  const compareAnalysis = async (a: Asset) => {
+    let analysis: RgbFrame | undefined
+    const layout = await photoCopies(deps(), a, await readMediaInfo(paths, a.id), (frame) => {
+      analysis = frame
+    })
+    const saved = await decodeFrame(t.ffmpeg, await photoFile(deps(), a, 1440))
+    expect(analysis).toMatchObject({ width: saved.width, height: saved.height })
+    expect(Buffer.from(analysis!.data).equals(saved.data)).toBe(true)
+    return layout
+  }
+
+  it('feeds the models exactly the saved JPEG pixels without a second FFmpeg process', async () => {
+    const f = path.join(root, 'detail.jpg')
+    await still('', { out: f, source: 'testsrc2=s=2048x1350' })
+    const a = await added(f, 'image/jpeg')
+    await compareAnalysis(a)
+    const old = await added(f, 'image/jpeg')
+    await photoCopies(deps(), old, await readMediaInfo(paths, old.id))
+    for (const side of [1440, 2160, 3240] as const) {
+      const original = await readFile(await photoFile(deps(), old, side))
+      const updated = await readFile(await photoFile(deps(), a, side))
+      expect(updated.equals(original)).toBe(true)
+    }
+  })
+
+  it('makes all copies normally when FFmpeg lacks a loopback decoder', async () => {
+    const f = path.join(root, 'legacy.jpg')
+    await still('640x480', { out: f })
+    const a = await added(f, 'image/jpeg')
+    const onAnalysis = vi.fn<(frame: RgbFrame) => void>()
+    const spawned = vi
+      .spyOn(ffmpeg, 'run')
+      .mockRejectedValueOnce(
+        new ffmpeg.FfmpegError('not available', 1, "Unrecognized option 'dec'."),
+      )
+    try {
+      const layout = await photoCopies(deps(), a, await readMediaInfo(paths, a.id), onAnalysis)
+      expect(layout?.count).toBe(1)
+      expect(onAnalysis).not.toHaveBeenCalled()
+      expect(spawned.mock.calls[0]?.[1]).toContain('-dec')
+      expect(spawned.mock.calls[1]?.[1]).not.toContain('-dec')
+      expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([640, 480])
+    } finally {
+      spawned.mockRestore()
+    }
+  })
+
   it('makes the poster and the picture in the timeline in the same go, upright and in colour', async () => {
     const f = path.join(root, 'once.jpg')
     await still('2400x1800', { p3: true, out: f })
@@ -196,8 +246,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     const j = await readFile(f)
     await writeFile(f, Buffer.concat([j.subarray(0, 2), exif, j.subarray(2)]))
     const a = await added(f, 'image/jpeg')
-    const info = await readMediaInfo(paths, a.id)
-    const layout = await photoCopies(deps(), a, info)
+    const layout = await compareAnalysis(a)
     expect(layout).toMatchObject({ count: 1, tileWidth: 96, tileHeight: 128 })
     expect(JSON.parse(await readFile(assetFile(paths, a, 'thumbsIndex'), 'utf8'))).toEqual(layout)
     expect(await sizeOf(assetFile(paths, a, 'poster'))).toEqual([540, 720])
@@ -205,7 +254,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     near(await pixels(assetFile(paths, a, 'poster'), 'crop=2:2:300:300'), P3_IN_SRGB)
     expect(await sizeOf(await photoFile(deps(), a, 1440))).toEqual([1080, 1440])
     // They are there: nothing is made twice.
-    expect(await photoCopies(deps(), a, info)).toBeUndefined()
+    expect(await photoCopies(deps(), a, await readMediaInfo(paths, a.id))).toBeUndefined()
   })
 
   it('keeps what is see-through, and corrects its colours too', async () => {
@@ -235,6 +284,7 @@ describe.skipIf(!tools)('photos (FFmpeg)', () => {
     const parts = [png.subarray(0, 33), length, packed, check, png.subarray(33)]
     await writeFile(f, Buffer.concat(parts))
     const a = await added(f, 'image/png')
+    await compareAnalysis(a)
     const [r, g, b, alpha] = await pixels(await photoFile(deps(), a, 1440), 'crop=2:2:8:8', 'rgba')
     near([r!, g!, b!], P3_IN_SRGB)
     expect(Math.abs(alpha! - 128)).toBeLessThan(3)

@@ -18,6 +18,7 @@ import { requestProject } from './projectCopy.ts'
 import { yieldBackground } from '@/app/background.ts'
 import { undoVote, withVote } from '@/lib/trends.ts'
 import { noteReel } from '@/state/reels.ts'
+import { outOfReach } from '@/state/connection.ts'
 import type { ProjectSummary, Trends, TrendSettings, TrendVote } from './schemas.ts'
 
 export const qk = {
@@ -309,8 +310,21 @@ export const useCreateProject = () => {
 export const useDeleteProject = () => {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (v: string | { id: string; media?: 'keep' | 'unused' }) =>
-      typeof v === 'string' ? api.deleteProject(v) : api.deleteProject(v.id, { media: v.media }),
+    // Never let a destructive tap sit in the offline queue and run on reconnect.
+    networkMode: 'always',
+    mutationFn: (v: string | { id: string; media?: 'keep' | 'unused' }) => {
+      if (outOfReach()) throw new ApiError(0, 'Reconnect to your computer to delete this reel.')
+      return typeof v === 'string'
+        ? api.deleteProject(v)
+        : api.deleteProject(v.id, { media: v.media })
+    },
+    onError: (e) => {
+      // If the reply was lost, check what survived without sending another DELETE.
+      if (e instanceof ApiError && e.status === 0) {
+        void qc.invalidateQueries({ queryKey: qk.projects })
+        void qc.invalidateQueries({ queryKey: qk.assets })
+      }
+    },
     onSuccess: (_v, v) => {
       const id = typeof v === 'string' ? v : v.id
       qc.removeQueries({ queryKey: qk.project(id) })

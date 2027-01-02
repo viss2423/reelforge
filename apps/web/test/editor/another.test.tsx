@@ -1,16 +1,18 @@
 /** "Try another" is offered only while it can be used without losing a later edit. */
 import { cleanup, render, screen } from '@testing-library/react'
 import { act } from 'react'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
+import * as screenSize from '@/lib/useMediaQuery.ts'
 import { AutoEditResultBar, AutoEditSummary } from '@/editor/chat/AutoEditResult.tsx'
 import type { AutoEditResult } from '@/editor/panels/ai/autoedit/flow.ts'
 import { autoEditSessions } from '@/editor/panels/ai/autoedit/session.ts'
 import { editorStore } from '@/state/editorStore.ts'
 import { noteReel, reelsStore } from '@/state/reels.ts'
-import { makeProject } from '../fixtures.ts'
+import { makeAsset, makeProject, videoClip } from '../fixtures.ts'
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   autoEditSessions.setState({ session: null })
   reelsStore.setState({}, true)
 })
@@ -55,6 +57,51 @@ it('says first that clips are missing, until the creator has gone on with the re
   open(4)
   act(() => noteReel({ ...ready, clips: { there: 5, of: 5, missing: [] } }))
   expect(screen.getByRole('status').textContent).toContain('Natural')
+})
+
+it.each([true, false])('explains a short reel until the next manual edit (phone %s)', (phone) => {
+  vi.spyOn(screenSize, 'useIsPhone').mockReturnValue(phone)
+  const s = editorStore.getState()
+  const ten = 10_000_000
+  const clips = [videoClip(0, ten), videoClip(ten, ten, { assetId: 'a2' })]
+  s.load(makeProject({ tracks: [{ kind: 'main', clips }] }))
+  s.dispatch('Auto edit', (d) => {
+    d.name = 'Two videos'
+  })
+  finished()
+  const session = autoEditSessions.getState().session!
+  autoEditSessions.setState({
+    session: {
+      ...session,
+      result: {
+        ...session.result,
+        variants: [
+          {
+            id: 'one',
+            label: 'One',
+            duration: 2 * ten,
+            plan: {
+              moments: [],
+              creative: { style: 'natural', seed: 1, target: 6 * ten },
+            },
+          },
+        ],
+        assets: {
+          a1: makeAsset({ id: 'a1', duration: ten }),
+          a2: makeAsset({ id: 'a2', duration: ten }),
+        },
+      },
+    },
+  })
+  render(<AutoEditResultBar />)
+  expect(screen.getByRole('status').textContent).toContain('20 s of footage')
+  expect(screen.getByRole('status').textContent).toContain('60 s')
+  act(() =>
+    s.dispatch('Rename', (d) => {
+      d.name = 'New version'
+    }),
+  )
+  expect(screen.queryByText(/20 s of footage/)).toBeNull()
 })
 
 it('hides after a later edit and comes back when that is undone', () => {

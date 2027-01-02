@@ -267,7 +267,6 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   if (!sheets.length || !enoughPrints(photos.length, stills)) return
   const rng = seededRng(hashSeed(`${seed}|${shots.map((s) => s.clip.assetId).join()}`))
   const last = shots.at(-1)!
-  const panels = panelPages(st, held, take)
 
   /** A piece over a shot as a layer of its own, in the colours of the shot it is of. */
   const lay = (
@@ -392,6 +391,10 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   let since: Us = -1e9
   let side = rng.chance(0.5) ? 1 : -1
   let solo = 0
+  const panels = panelPages(st, held, take, (s) => {
+    side = -side
+    wholeCanvas(s, 0, true)
+  })
   for (const s of shots) {
     if (s.fixed || s.e.overlap || !st.free(s.e.start, s.e.end)) continue
     pages++
@@ -712,17 +715,17 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
   }
 
   /** The photo on all of the canvas from then on, whoever it is of in the middle, slowly nearer. */
-  function wholeCanvas(s: Shot, from: Us): void {
+  function wholeCanvas(s: Shot, from: Us, vary = panels.size > 0): void {
     const b = s.subject
     const [w, long] = [s.w * Math.max(W / s.w, H / s.h), s.clip.duration - from]
     // A 3:4 portrait is wider than a vertical canvas too. Treating every
     // portrait as a landscape made whole sequences pan by the same 76 px.
-    const mode = panels.size ? solo++ % 3 : 0
+    const mode = vary ? solo++ % 3 : 0
     if (w > 1.3 * W && !s.moving && (mode === 0 || s.w > s.h)) {
       // Of a wide one there is more at the sides: it goes by, over everybody who is in it.
       const mid = (b ? b.x + b.w / 2 : s.fx) * w
       const wish = b ? Math.max(0.07 * W, b.w * w * 1.1 - W) / 2 : 0.07 * W
-      const far = Math.min(wish, ((panels.size ? 0.075 : 0.21) * long) / 1000)
+      const far = Math.min(wish, ((vary ? 0.075 : 0.21) * long) / 1000)
       const pose = (to: number): Pose => ({
         ...filling(s, FULL),
         x: clamp(W / 2 - (mid + to * far - w / 2), W - w / 2, w / 2),
@@ -738,7 +741,7 @@ export const collage = (st: Stage, seed = 0, held?: number, take = 0): void => {
     // Where all of them can be seen they are; else what was found to look at.
     const fx = b && b.w * s.w <= W * 1.1 ? b.x + b.w / 2 : s.fx
     const at = (zoom: number) => filling({ ...s, fx }, FULL, zoom)
-    const zoom = panels.size ? 1 + Math.min(0.07, long * 0.000000075) : 1.07
+    const zoom = vary ? 1 + Math.min(0.07, long * 0.000000075) : 1.07
     const open = at(mode === 2 ? zoom : 1)
     s.clip.motionOrigin = clone(st.run.origin)
     setPoses(s.clip, [
