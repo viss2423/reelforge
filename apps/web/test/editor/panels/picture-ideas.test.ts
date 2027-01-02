@@ -191,9 +191,17 @@ it('takes the noise of a café for no talk: the reel gets a form and no invented
   }
 })
 
+const chatting = () => ({
+  store,
+  jobs,
+  host: { load: async () => [], append: async () => undefined, patch: async () => undefined },
+  music: deps.music!,
+})
+
 it('"remove the wordings, more aesthetic, it looks like a slide show" is another edit', async () => {
-  const chat = { store, autoEdit: deps, jobs, tasks }
+  const chat = chatting()
   await edit({ topic: 'just another cup', target: 15 })
+  resetChatForTests()
   expect(texts()).toEqual(['just another cup'])
   const [before, first] = [order().join(), ideasOf(store.getState().project!)[0]]
   const ask =
@@ -205,13 +213,14 @@ it('"remove the wordings, more aesthetic, it looks like a slide show" is another
   expect(texts()).toEqual([])
   // No filter on the photos, and the length it had.
   expect(p.look).toBeUndefined()
-  expect(layout().every((e) => e.clip.type === 'gap' || !e.clip.filter)).toBe(true)
+  expect(layout().every((e) => !e.clip.filter)).toBe(true)
   expect(layout().at(-1)!.end).toBe(sec(15))
 })
 
 it('keeps the length of an edit when a look is asked for', async () => {
-  const chat = { store, autoEdit: deps, jobs, tasks }
+  const chat = chatting()
   await edit({ target: 10 })
+  resetChatForTests()
   await sendChat('make it cozy', { llm: false, packs: packsFixture() }, chat)
   expect(store.getState().project!.look).toBeDefined()
   expect(layout().at(-1)!.end).toBe(sec(10))
