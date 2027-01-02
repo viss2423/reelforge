@@ -246,6 +246,9 @@ function clipChain(env: AudioEnv, item: AudioItem, windowStart: number): string 
       ? fade('out', D - DECLICK, D, headUs, 'tri')
       : undefined,
     offset > 0 ? `adelay=delays=${offset}S:all=1` : undefined,
+    // Before sound from the middle of a film, the silence it puts there has no proper times. A mix
+    // of only such clips took them over, and the file had a few milliseconds of sound.
+    offset > 0 ? 'asetpts=N/SR/TB' : undefined,
   ])
 }
 

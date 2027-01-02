@@ -676,6 +676,23 @@ describe.skipIf(!HAVE_FFMPEG)('render e2e', { timeout: 180_000 }, () => {
     expect(await integratedLoudness(out.result.file)).toBeLessThan(-60)
   })
 
+  it('has all of its sound when nothing is heard at first and loudness is left alone', async () => {
+    // Photos, then two videos that do not play from their start.
+    const project = makeProject([
+      {
+        kind: 'main',
+        clips: mainClips([
+          { duration: 2_000_000, type: 'image', assetId: 'img' },
+          { duration: 1_000_000, in: 1_300_000 },
+          { duration: 1_000_000, in: 2_100_000 },
+        ]),
+      },
+    ])
+    const { result } = await exportProject(project, { normalizeLoudness: false })
+    expectDuration(await probe(result.file), 4)
+    expect(await integratedLoudness(result.file)).toBeGreaterThan(-50)
+  })
+
   it('tone-maps HDR (HLG) sources to SDR BT.709', async () => {
     const project = makeProject([
       { kind: 'main', clips: mainClips([{ duration: 1_000_000, assetId: 'hdr' }]) },
