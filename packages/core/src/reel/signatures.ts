@@ -75,6 +75,7 @@ import {
 import { isAlive } from './views.ts'
 import { around, tooWide } from './around.ts'
 import { collage } from './collage.ts'
+import { openAhead } from './ahead.ts'
 import { enterPrint } from './inset.ts'
 import { readAt } from './film.ts'
 import { hueOf, sameMoment, sameScene, type PictureRead } from './read.ts'
@@ -1936,5 +1937,6 @@ export function applySignature(p: Project, sign: Signature, run: SignatureRun): 
     typeOver(st, BIG[sign.id])
   }
   enterPrint(st, sign)
+  openAhead(st, sign)
   return st.touched
 }

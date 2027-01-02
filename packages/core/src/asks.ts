@@ -238,12 +238,56 @@ export const dislikesIt = (message: string): boolean => {
   const q = plain(message)
   return DISLIKES.test(q) && !q.replace(DISLIKES, '').trim()
 }
+const IT = '(?:it|this|that|the (?:reel|edit|editing|video))'
+const HOW =
+  '(?:is|was|looks?|feels?|seems?|still|just|only|really|very|so|too|more|like|a|an|bit|kind|sort|of)'
+/** What is wrong with the whole edit: no filter and no slower fades make that better. */
+const SLIDES = new RegExp(
+  `(?:because |since |as )?(?:${IT}(?: ${HOW}|'s)* |like (?:a |an )?)(?:slide ?shows?|power ?points?)(?: presentation)?`,
+  'g',
+)
+const AESTHETIC = new RegExp(
+  `(?:(?:make|edit|do|get|have) )?(?:${IT}(?:'s|n't)? )?(?:(?:is|isn't|not|look|looks|be|feel|a|bit|lot|way|much|even|more|very|really|super|so|at all|enough) )*aesthetic(?:al|ally pleasing)?(?: (?:enough|at all))?`,
+  'g',
+)
+const TEXT =
+  '(?:words?|wordings?|texts?|titles?|captions?|writings?|writing|letters?|sentences?|quotes?)'
+const NO_WORDS = new RegExp(
+  `(?:remove|delete|erase|take (?:out|off|away)|get rid of|no|without|i (?:do not|don't) want)(?: (?:all|any|the|those|these|that|of|more|your))* ${TEXT}\\b(?: (?:in|on|from|of|over|across|at|every|each|all|any|the|frames?|shots?|photos?|pictures?|images?|clips?|slides?|reel|video|edit|it)\\b)*`,
+  'g',
+)
+const FILLERS =
+  /\b(?:please|pls|plz|also|too|as well|and|but|then|now|bro|ok|okay|hey|can you|could you)\b/g
+
+/**
+ * "Remove all the words and make it more aesthetic, it looks like a slide show": the whole message
+ * is about the edit as such, so it gets another one. Undefined where anything else is asked too.
+ */
+export const overhaul = (message: string): { noWords: boolean } | undefined => {
+  const q = plain(message)
+  if (!/slide ?show|power ?point|aesthetic/.test(q)) return undefined
+  const about = q.replace(NO_WORDS, ' ').replace(FILLERS, ' ').replace(/\s+/g, ' ').trim()
+  const rest = about.replace(SLIDES, ' ').replace(AESTHETIC, ' ').trim()
+  if (rest || !about) return undefined
+  NO_WORDS.lastIndex = 0
+  return { noWords: NO_WORDS.test(q) }
+}
+
+/** The wish names words to be seen: a reel has none of its own otherwise. */
+export const asksForWords = (wish: string | undefined): boolean => {
+  const q = plain(wish ?? '').replace(NO_WORDS, ' ')
+  return /\b(?:title|titles|text|texts|headline|heading|caption|captions|hook|typography|lettering|quote|quotes|words|saying|says)\b/.test(
+    q,
+  )
+}
+
 /**
  * "I don't like it", on its own or with a wish for another one: the whole message, because
  * "I don't like it, make it brighter" keeps the edit.
  */
 export const wantsAnother = (message: string): boolean => {
   const q = plain(message)
+  if (overhaul(message)) return true
   if (!DISLIKES.test(q)) return false
   const rest = q.replace(DISLIKES, '').trim()
   return !rest || asksForCreative(rest)

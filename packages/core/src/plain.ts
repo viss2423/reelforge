@@ -12,7 +12,7 @@ import { colorOf, type EditStep } from './director.ts'
 import { ASPECTS, type Aspect } from './ops/aspects.ts'
 import { LOOK_IDS, type LookId } from './ops/style.ts'
 import { editDistance, normalizeRequest, TYPO_PROTECTED } from './spelling.ts'
-import { asksForCreative, wantsAnother } from './asks.ts'
+import { asksForCreative, overhaul, wantsAnother } from './asks.ts'
 import { asksForHandmade } from './reel/paper.ts'
 
 export interface PlainClip {
@@ -1139,7 +1139,16 @@ export function readPlain(message: string, reel: PlainReel): PlainRead {
   }
   if (ASKING.test(q) && !/^(?:can|could|would) (?:you|we)\b/.test(q))
     return { steps: [], keeps: s.keeps, rest: [q] }
-  if (wantsAnother(q)) return { steps: [{ do: 'auto_edit' }], keeps: s.keeps, rest: [] }
+  if (wantsAnother(q))
+    return {
+      steps: [
+        { do: 'auto_edit' },
+        // (Without any there is nothing to take off.)
+        ...(overhaul(q)?.noWords && reel.texts.length ? [{ do: 'remove_text' } as const] : []),
+      ],
+      keeps: s.keeps,
+      rest: [],
+    }
   const rest: string[] = []
   let before: { clause: string; steps: number } | undefined
   for (const raw of q.split(SPLIT)) {

@@ -1293,12 +1293,17 @@ const applyIntents = async (
         add(i, (d, ch) => {
           // "Make it cinematic" twice is once; "more cinematic" is a step further. Another
           // look on the reel comes off first: looks replace each other, never compound.
+          // An edit was made to a length: its shots do not get longer for a look.
+          const made = mainMediaClips(d).some((c) => c.origin?.by === 'autoedit')
           const r = applyLook(d, i.look, i.amount, {
             assets: assets(),
             filter: lookFilter(o.packs, i.look),
             effect: lookEffect(o.packs, i.look),
             set: lookIsSet(request),
-            keep: new Set([...keeps].filter((k): k is LookPart => LOOK_PARTS.has(k))),
+            keep: new Set([
+              ...[...keeps].filter((k): k is LookPart => LOOK_PARTS.has(k)),
+              ...(made ? (['length'] as const) : []),
+            ]),
           })
           ch.push(...r.changes)
         })

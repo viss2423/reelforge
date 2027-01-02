@@ -385,6 +385,16 @@ describe('Auto edit flow', () => {
     expect(r.variants[0]!.plan.hookText?.text).toBe('a23 a24 a25 a26')
   })
 
+  it('asks no model for words when nothing is said and nobody wants any', async () => {
+    const opts = { target: 5, vibe: 'fun', language: 'en', llm: true } as const
+    host = fakeHost({ ...baseResults(), transcribe: () => ({ words: [] }) })
+    const r = await planAutoEdit(ctx(), opts)
+    expect(host.kinds()).not.toContain('copywriter')
+    expect(r.variants[0]!.plan.hookText).toBeUndefined()
+    await planAutoEdit(ctx(), { ...opts, words: 'with a title' })
+    expect(host.kinds()).toContain('copywriter')
+  })
+
   it('asks for cut-outs last, after the jobs the edit waits for, and not for a talking reel', async () => {
     const opts = { target: 5, vibe: 'fun', language: 'en', llm: true } as const
     const asked: string[][] = []
@@ -392,7 +402,7 @@ describe('Auto edit flow', () => {
     await planAutoEdit(ctx(), opts, { cutOut })
     expect(asked).toEqual([])
     host = fakeHost({ ...baseResults(), transcribe: () => ({ words: [] }) })
-    await planAutoEdit(ctx(), opts, { cutOut })
+    await planAutoEdit(ctx(), { ...opts, topic: 'a day out' }, { cutOut })
     expect(asked).toHaveLength(1)
     expect(asked[0]).toContain('copywriter')
     expect(host.kinds()).toEqual(asked[0])

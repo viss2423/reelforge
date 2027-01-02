@@ -52,6 +52,7 @@ import {
   ideasOf,
   formOf,
   namedIdea,
+  asksForWords,
   wantsHandmade,
   type ReelRead,
   type TrendRecipe,
@@ -109,6 +110,18 @@ import { compatibleTempo, type ReferenceTiming } from './reference.ts'
 import { distinctViews, type Footage } from './visual.ts'
 import { buildsUp, quickFirst, suggestMusic } from './selection.ts'
 import { pickStyle, vibeById, type AutoStyle } from './style.ts'
+
+const SPEECH_WORDS = 8
+/**
+ * Somebody says something in it. The noise of a café or a street reads as a word or two
+ * ("Okay.", "Dá mais nada."), and one of those must not turn a reel of pictures into a talk.
+ */
+export const isSaid = (words: readonly Word[]): boolean => {
+  const said = words.filter((w) => !w.filler)
+  if (said.length >= SPEECH_WORDS) return true
+  const sure = said.reduce((n, w) => n + (w.confidence ?? 1), 0) / (said.length || 1)
+  return said.length >= 3 && sure >= 0.8
+}
 
 /** Said while nothing but the song is waited for. */
 export const SONG_LABEL = 'Getting the song'
@@ -615,7 +628,9 @@ export const planAutoEdit = async (
       : Promise.resolve(undefined),
   ])
   const transcripts = speech.results
-  const hasSpeech = Object.values(transcripts).some((w) => w.filter((x) => !x.filler).length >= 8)
+  const hasSpeech = Object.values(transcripts).some(
+    (w) => w.filter((x) => !x.filler).length >= SPEECH_WORDS,
+  )
   // Only news for somebody who wants captions, or sees them on some of the clips.
   if (speech.missing.length && (hasSpeech || p.captions || WANTS_CAPTIONS.test(o.words ?? '')))
     notes.push(speechUnread(speech.missing.length, videoAssets.length))
@@ -823,9 +838,7 @@ export const planAutoEdit = async (
   // 3. Moments (+ hook copy).
   // The text model never sees pixels. With no transcript or user brief
   // the visual ranker already has the exact measurements it would paraphrase.
-  const languageRanking =
-    o.llm &&
-    (!!o.topic?.trim() || Object.values(transcripts).some((words) => words.some((w) => !w.filler)))
+  const languageRanking = o.llm && (!!o.topic?.trim() || Object.values(transcripts).some(isSaid))
   ctx.report(0.58, languageRanking ? 'Choosing the best moments (AI)' : 'Choosing the best moments')
   // The visual pass works from the photo sequence locally.
   const inOrder = (): Highlights => ({
@@ -881,7 +894,7 @@ export const planAutoEdit = async (
         return inOrder()
       })
     : inOrder()
-  const visualOnly = !Object.values(transcripts).some((words) => words.some((w) => !w.filler))
+  const visualOnly = !Object.values(transcripts).some(isSaid)
   // Wait for the ranker before requesting a strip from one or two cameras.
   // Most short inputs don't yield three windows, and fresh thumbnails can
   // become available while the host is finding the scenes.
@@ -909,6 +922,8 @@ export const planAutoEdit = async (
   const writeCopy = async (): Promise<Copy | undefined> => {
     if (natural || pictured || !o.llm || (highlights.ranker !== 'llm' && hasSpeech))
       return undefined
+    // Nothing is said and nobody asked for words: invented ones only stand in the way.
+    if (!hasSpeech && !o.topic?.trim() && !asksForWords(words)) return undefined
     if (!o.wordsLater) ctx.report(0.8, 'Writing the hook')
     try {
       const [c] = await runJobs(
@@ -1127,7 +1142,7 @@ export const planAutoEdit = async (
       notes.push(UNCUT)
     // (One or two photos do not say what a whole reel would be about.)
     if (automaticRecipe) choices = withRecipe(choices, automaticRecipe, media.length)
-    if (pictured && choices.concepts && !few && !automaticRecipe) {
+    if (pictured && choices.concepts && !few && !automaticRecipe && asksForWords(words)) {
       choices.titles = titleLook(style)
       // The words are English: nobody who writes in another language gets them.
       choices.english = /^(auto|en)$/.test(o.language)
@@ -1144,7 +1159,12 @@ export const planAutoEdit = async (
       (natural
         ? o.topic?.trim()
         : (copy?.hooks[0] ??
-          fallbackHookText(highlights.variants[0]?.moments[0], transcripts, o.topic)))
+          // (What a noise was taken for is no title.)
+          fallbackHookText(
+            highlights.variants[0]?.moments[0],
+            hasSpeech ? transcripts : {},
+            o.topic,
+          )))
     return complete.map((v) =>
       shapeVariant(
         {
