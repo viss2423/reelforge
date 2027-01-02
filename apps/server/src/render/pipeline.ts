@@ -280,8 +280,12 @@ async function encodePieces(
     throw err
   }
   const list = path.join(o.work, 'pieces.txt')
-  // (Its own folder: file names need no escaping.)
-  await writeFile(list, o.pieces.map((_, i) => `file 'piece-${i}.mp4'`).join('\n'))
+  // MP4 container durations can be rounded to milliseconds. Give concat the exact
+  // frame boundaries so that rounding errors cannot accumulate over the joins.
+  const entries = o.pieces.map(
+    ({ start, end }, i) => `file 'piece-${i}.mp4'\nduration ${((end - start) / 1e6).toFixed(6)}`,
+  )
+  await writeFile(list, entries.join('\n'))
   const plan = compileRender(project, { ...context, ...(await o.loudness) }, { sound: list })
   await writeFile(plan.filterGraphPath, plan.filterGraph)
   await runWatched(ctx, {

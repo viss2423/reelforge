@@ -1871,14 +1871,25 @@ function moveShots(
         (f?.box && (f.box.w >= 0.95 || f.box.h >= 0.95))
       )
         move = 'still'
-      else if (c.fit === 'cover' && !f && drift && c !== hero) {
+      // Carry a drift through the opening pair and quick cuts. Later,
+      // occasionally link two longer shots that way, then break for a push.
+      else if (
+        c.fit === 'cover' &&
+        !f &&
+        drift &&
+        c !== hero &&
+        (e === layout[0] ||
+          e === layout[1] ||
+          c.duration < 800_000 ||
+          (prev && prev === lastPan && prev !== prev2 && suited.includes(prev) && rng.chance(0.35)))
+      ) {
         move = prev && suited.includes(prev) && prev !== 'in' && prev !== 'out' ? prev : drift
       } else if (c.fit !== 'cover' || c.duration < (wide ? 500_000 : 800_000))
         move = lastZoom === 'in' ? 'out' : 'in'
       else
         move = directedMove(
           suited,
-          size.w > 1080 * 1.15 && c !== hero,
+          (size.w > 1080 * 1.15 || (!f && size.h > 1920 * 1.15)) && c !== hero,
           // Ends on the side the subject's focus is on, never on its tail.
           wide && f?.box ? (f.x >= f.box.x + f.box.w / 2 ? 'right' : 'left') : undefined,
           prev,

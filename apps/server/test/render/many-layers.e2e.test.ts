@@ -1,6 +1,7 @@
 /** Collages: many short layers are rendered side by side and joined, frame for frame the same reel. */
 import { expect, it } from 'vitest'
-import { ExportSettings } from '@reelforge/core'
+import { z } from 'zod'
+import { assembleAutoEdit, createProject, ExportSettings } from '@reelforge/core'
 import { runExport } from '../../src/render/index.ts'
 import {
   addFixture,
@@ -8,9 +9,11 @@ import {
   fakeJob,
   ffmpeg,
   ffmpegAvailable,
+  FFPROBE,
   mainClips,
   makeProject,
   probe,
+  run,
   videoStream,
 } from './harness.ts'
 
@@ -116,6 +119,65 @@ it.skipIf(!ffmpegAvailable())(
         if (at(f, 0, 8)[0] > 180 !== lies) wrong.push(`${f}: side ${at(f, 0, 8)[0]}`)
       }
       expect(wrong).toEqual([])
+    } finally {
+      await env.dispose()
+    }
+  },
+)
+
+it.skipIf(!ffmpegAvailable())(
+  'keeps every frame on time in a five second contact sheet',
+  { timeout: 120_000 },
+  async () => {
+    const env = await createEnv()
+    try {
+      const photo = (id: string, width: number, height: number) =>
+        addFixture(env, {
+          id,
+          kind: 'image',
+          name: id + '.png',
+          args: ['-f', 'lavfi', '-i', `testsrc2=s=${width}x${height}`, '-frames:v', '1'],
+          meta: { hasVideo: true, width, height },
+        })
+      const tall = await photo('tall', 180, 320)
+      const wide = await photo('wide', 320, 180)
+      const p = createProject({ name: 'Dense' })
+      const moments = Array.from({ length: 100 }, (_, i) => ({
+        assetId: (i % 3 ? tall : wide).id,
+        start: 0,
+        end: 2_000_000,
+      }))
+      assembleAutoEdit(
+        p,
+        { moments, creative: { style: 'natural', seed: 1, target: 5_000_000 } },
+        { tall, wide },
+      )
+      env.store.projects.set(p.id, p)
+      const settings = ExportSettings.parse({
+        resolution: '720p',
+        quality: 'draft',
+        fps: FPS,
+        normalizeLoudness: false,
+      })
+      const job = fakeJob(env, 'export', { projectId: p.id, settings })
+      const { file, layered } = await runExport(job.ctx)
+      expect(layered).toBe(true)
+      // Check every timestamp. The frame count alone can hide drift at a join.
+      const out = await run(FFPROBE, [
+        '-v',
+        'error',
+        '-select_streams',
+        'v:0',
+        '-show_entries',
+        'frame=pts_time',
+        '-of',
+        'json',
+        file,
+      ])
+      const timing = z.object({ frames: z.array(z.object({ pts_time: z.coerce.number() })) })
+      const { frames } = timing.parse(JSON.parse(out.toString('utf8')))
+      expect(frames).toHaveLength(5 * FPS)
+      frames.forEach((frame, i) => expect(frame.pts_time).toBeCloseTo(i / FPS, 5))
     } finally {
       await env.dispose()
     }

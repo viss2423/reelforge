@@ -146,6 +146,9 @@ export class PushService {
   unsubscribe(deviceId: string): void {
     const { [deviceId]: gone, ...rest } = this.#all()
     if (gone) this.#o.store.setSetting(SETTING, rest)
+    const due = this.#due()
+    if (due.some((d) => d.deviceId === deviceId))
+      this.#owe(due.filter((d) => d.deviceId !== deviceId))
   }
 
   /** Exports, from the queue's own events. */
@@ -221,6 +224,13 @@ export class PushService {
     const to = this.#all()[deviceId]
     if (this.#stop.signal.aborted) return false
     if (due && !this.#due().some((d) => d.id === due.id)) return false
+    // A sleeping host or a retry must not restart the full delivery window.
+    const age = due ? Math.max(0, Date.now() - due.at) : 0
+    const ttl = TTL_S - Math.floor(age / 1000)
+    if (ttl <= 0) {
+      this.#settle(due)
+      return false
+    }
     // Another edit can begin while the device answers or while the host is offline.
     if (due && kind.startsWith('reel-')) {
       const reel = this.#o.reelStatus(due.projectId)
@@ -259,7 +269,7 @@ export class PushService {
           authorization: this.#vapid.header(to.endpoint),
           'content-encoding': 'aes128gcm',
           'content-type': 'application/octet-stream',
-          ttl: String(TTL_S),
+          ttl: String(ttl),
           urgency: 'high',
           // A newer one about the same reel replaces one that was not delivered yet.
           topic: createHash('sha256').update(tag).digest('base64url').slice(0, 32),

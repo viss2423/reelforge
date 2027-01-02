@@ -60,6 +60,18 @@ const run = (
 const photos = (n: number) => Array.from({ length: n }, () => asset({ kind: 'image' }))
 
 describe('camera moves in a template', () => {
+  it.each([
+    [1600, 1200, 'left', 'right'],
+    [900, 2200, 'up', 'down'],
+  ] as const)('varies the camera across a minute of %i x %i photos', (width, height, a, b) => {
+    const media = photos(30).map((photo) => ({ ...photo, width, height }))
+    const { p } = run(media, 'natural')
+    const { moves } = varietyReport(p)
+    expect(moves).toHaveLength(30)
+    expect(moves.some((m, i) => m === moves[i + 1] && m === moves[i + 2])).toBe(false)
+    expect(moves).toEqual(expect.arrayContaining(['in', 'out', a, b]))
+  })
+
   it('never repeats a push and moves enough to be seen', () => {
     const media = photos(6)
     const focus = Object.fromEntries(media.map((a) => [a.id, box(0.45, 0.1)]))

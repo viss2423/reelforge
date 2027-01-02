@@ -20,6 +20,7 @@ import {
   subjectFocus,
   TECHNIQUES,
   validateProject,
+  varietyReport,
   wantedMood,
   type Asset,
   type AutoEditPlan,
@@ -348,6 +349,38 @@ describe('The idea of an edit', () => {
 })
 
 describe('An idea on the timeline', () => {
+  it('pans between the pushes in a minute of similar photos', () => {
+    const { p } = run(photos(Array.from({ length: 30 }, () => ({}))), {
+      idea: 'pulse',
+      seconds: 60,
+    })
+    const { moves, repeatedMoves } = varietyReport(p)
+    expect(moves).toHaveLength(30)
+    // A shared push at the peak can still join several pictures.
+    expect(repeatedMoves).toBeLessThanOrEqual(5)
+    expect(moves).toEqual(expect.arrayContaining(['in', 'out', 'left', 'right']))
+  })
+
+  it('keeps an off-centre face in view as a long hold pans towards it', () => {
+    const box = { x: 0.65, y: 0.29, w: 0.14, h: 0.17 }
+    const media = photos(Array.from({ length: 30 }, () => ({ subject: box }))).map((a) => ({
+      ...a,
+      subject: { ...box, fx: 0.72, fy: 0.37, source: 'face' as const, faces: 1, confidence: 0.9 },
+    }))
+    const { p, clips } = run(media, { idea: 'pulse', seconds: 60 })
+    const moves = varietyReport(p).moves
+    const pans = clips.filter((_, i) => moves[i] === 'right')
+    expect(pans.length).toBeGreaterThan(1)
+    for (const { transform, duration } of pans) {
+      for (const t of [0, duration / 2, duration]) {
+        const width = coverSize(1600, 1200).w * evaluate(transform.scale, t)
+        const left = evaluate(transform.x, t) + (box.x - 0.5) * width
+        expect(left).toBeGreaterThanOrEqual(0)
+        expect(left + box.w * width).toBeLessThanOrEqual(1080)
+      }
+    }
+  })
+
   const sets: Record<string, Asset[]> = {
     wedding: photos(wedding),
     day: photos(day),

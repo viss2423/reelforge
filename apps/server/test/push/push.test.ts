@@ -326,6 +326,38 @@ describe('the host', () => {
     expect(push.watching).toHaveBeenCalledTimes(2)
   })
 
+  it('turning notifications off discards pending deliveries even if enabled again', async () => {
+    await subscribe()
+    answers.push(503)
+    await push.notify('reel-ready', projectId)
+    push.stop()
+    push.unsubscribe(h.deviceId)
+    await subscribe()
+    push = open()
+    await push.resume()
+    expect(sent).toHaveBeenCalledTimes(1)
+    expect(h.store.getSetting('push.due')).toEqual([])
+  })
+
+  it('a sleeping host skips a message that expired while waiting for a reply', async () => {
+    await subscribe()
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    try {
+      push.watching = async () => {
+        clock.mockReturnValue(Date.now() + (sent.mock.calls.length ? 86_400_000 : 86_385_000))
+        return false
+      }
+      await push.notify('reel-ready', projectId)
+      expect(sent.mock.calls[0]?.[1].headers.ttl).toBe('15')
+      await push.notify('reel-ready', projectId)
+      expect(sent).toHaveBeenCalledTimes(1)
+      expect(h.store.getSetting('push.due')).toEqual([])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('drops recovered messages about a previous edit, even when both edits are ready', async () => {
     await subscribe()
     answers.push(503)
