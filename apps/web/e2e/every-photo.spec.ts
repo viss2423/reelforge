@@ -48,7 +48,12 @@ const makeReel = async (
     .getByRole('radiogroup', { name: 'Who edits' })
     .getByRole('radio', { name: o.by })
     .click()
-  await page.getByRole('radio', { name: `${o.seconds} s`, exact: true }).click()
+  if (o.seconds > 15) {
+    await page.getByRole('radio', { name: 'Custom' }).click()
+    const input = page.getByTestId('length-custom')
+    await input.fill(String(o.seconds))
+    await input.blur()
+  } else await page.getByRole('radio', { name: `${o.seconds} s`, exact: true }).click()
   if (o.soundtrack) {
     await page.getByRole('button', { name: /Song & topic/ }).click()
     await page
@@ -86,6 +91,27 @@ for (const [n, seconds] of [
     await page.goto('/')
     await page.getByTestId('auto-edit').click()
     await makeReel(page, { n, seconds, by: 'AI' })
+  })
+
+for (const [n, seconds] of [
+  [100, 5],
+  [30, 60],
+] as const)
+  test(`AI with music keeps ${n} photos in exactly ${seconds} s`, async ({ pairedPage: page }) => {
+    await page.goto('/')
+    await page.getByTestId('auto-edit').click()
+    const p = await makeReel(page, { n, seconds, by: 'AI', soundtrack: true })
+    expect(reelLength(p)).toBe(seconds * 1_000_000)
+    const clips = p.tracks.flatMap((t) => t.clips)
+    expect(clips.filter((c) => c.type === 'audio' && c.role === 'music')).toHaveLength(1)
+    if (n === 100) {
+      const tiles = clips.flatMap((c) =>
+        c.type === 'image' && c.name?.endsWith('Contact sheet') && c.duration >= 300_000
+          ? [c.assetId]
+          : [],
+      )
+      expect(new Set(tiles).size).toBe(n)
+    }
   })
 
 test('Pro keeps the chosen song under the pictures after shortening a reel', async ({

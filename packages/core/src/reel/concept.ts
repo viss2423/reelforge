@@ -1135,8 +1135,24 @@ function moveOf(
       return shot.part === 'close' ? own : 'still'
     case 'match':
       return shot.part === 'close' ? 'in' : 'still'
-    case 'pulse':
-      return own
+    case 'pulse': {
+      // A long hold between two runs of zooms can travel across the scene.
+      // Leave room on either side of the subject for the pan.
+      if (
+        !shot.turn ||
+        shot.part !== 'build' ||
+        each * shot.weight <= FROZEN ||
+        read.shot !== 'medium'
+      )
+        return own
+      const { w } = coverSize(asset?.width, asset?.height)
+      const box = asset?.subject ?? read.subject
+      if (w <= 1080 * 1.2 || (box && box.w * w > 1080 * 0.8)) return own
+      const aside = box ? box.x + box.w / 2 - 0.5 : 0
+      if (Math.abs(aside) > 0.1) return aside > 0 ? 'right' : 'left'
+      const pan = before.findLast((m) => m === 'left' || m === 'right')
+      return read.facing ?? (pan === 'right' ? 'left' : 'right')
+    }
     case 'collage':
       // The paper is what moves.
       return shot.part === 'close' ? 'in' : 'still'
@@ -1199,12 +1215,14 @@ const runs = (shots: readonly ConceptShot[]): Push[] => {
 }
 
 /** The quick shots between two held ones share a push; the held ones move on their own. */
-const bursts = (shots: readonly ConceptShot[]): (Push | undefined)[] => {
+const bursts = (shots: readonly ConceptShot[], each: Us): (Push | undefined)[] => {
+  // A relatively short shot in a long edit can still have a full move of its own.
+  const quick = (s: ConceptShot) => s.weight < 1 && each * s.weight < SEC
   const out: (Push | undefined)[] = shots.map(() => undefined)
   for (let from = 0, k = 0; from < shots.length; from++) {
-    if (shots[from]!.weight >= 1) continue
+    if (!quick(shots[from]!)) continue
     let to = from
-    while (to < shots.length && shots[to]!.weight < 1) to++
+    while (to < shots.length && quick(shots[to]!)) to++
     out.splice(from, to - from, ...run(shots.slice(from, to), k++ % 2 ? 'out' : 'in', 0.2))
     from = to
   }
@@ -1371,7 +1389,7 @@ export function applyConcept(
       : target / concept.shots.length < RUSH
         ? runs(concept.shots)
         : concept.id === 'pulse'
-          ? bursts(concept.shots)
+          ? bursts(concept.shots, each)
           : concept.id === 'closer'
             ? deeper(concept.shots)
             : undefined
